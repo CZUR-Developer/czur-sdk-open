@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "device_facade.h"
+#include "true_color_mode_result_json.h"
 
 #include <sstream>
 
@@ -47,6 +48,7 @@ struct PrivateDeviceCApi {
     PrivateDeviceJsonFn get_device = NULL;
     PrivateDeviceJsonFn open_device = NULL;
     PrivateDeviceJsonFn close_device = NULL;
+    PrivateDeviceJsonFn switch_true_color_mode = NULL;
     PrivateDeviceJsonFn capture_still = NULL;
     PrivateDeviceVideoStartJsonFn start_video = NULL;
     PrivateDeviceJsonFn stop_video = NULL;
@@ -102,6 +104,8 @@ PrivateDeviceCApi& GetPrivateDeviceCApi() {
         ::GetProcAddress(api.module, "czur_sdk_private_device_get_json"));
     api.open_device = reinterpret_cast<PrivateDeviceJsonFn>(
         ::GetProcAddress(api.module, "czur_sdk_private_device_open_json"));
+    api.switch_true_color_mode = reinterpret_cast<PrivateDeviceJsonFn>(
+        ::GetProcAddress(api.module, "czur_sdk_private_device_switch_true_color_mode_json"));
     api.close_device = reinterpret_cast<PrivateDeviceJsonFn>(
         ::GetProcAddress(api.module, "czur_sdk_private_device_close_json"));
     api.capture_still = reinterpret_cast<PrivateDeviceJsonFn>(
@@ -215,6 +219,7 @@ SdkDeviceDescriptor DeviceDescriptorFromJson(const Json& value) {
     device.authorized = BoolField(value, "authorized");
     device.supports_video = BoolField(value, "supports_video");
     device.image_transfer_protocol = BoolField(value, "image_transfer_protocol");
+    device.true_color_mode = BoolField(value, "true_color_mode");
 
     Json::const_iterator resolutions_it = value.find("resolutions");
     if (resolutions_it != value.end() && resolutions_it->is_array()) {
@@ -346,6 +351,21 @@ SdkDeviceOpenResult OpenProviderDeviceWithCApi(const SdkDeviceOpenRequest& reque
         result.device = DeviceDescriptorFromJson(*device_it);
     }
     return result;
+}
+
+SdkTrueColorModeResult SwitchProviderTrueColorModeWithCApi(const SdkTrueColorModeRequest& request) {
+    SdkTrueColorModeResult result;
+    PrivateDeviceCApi& api = GetPrivateDeviceCApi();
+    Json response;
+    std::string error;
+    if (!InvokePrivateDeviceCApi(api.switch_true_color_mode,
+                                 Json{{"device_id", request.device_id}, {"enabled", request.enabled}},
+                                 &response, &error)) {
+        result.code = ToCode(SdkStatusCode::ProviderNotReady);
+        result.message = error;
+        return result;
+    }
+    return DecodeTrueColorModeResult(response);
 }
 
 SdkDeviceCloseResult CloseProviderDeviceWithCApi(const SdkDeviceCloseRequest& request) {
@@ -839,6 +859,46 @@ SdkDeviceOpenResult DeviceFacade::OpenDevice(const AuthContext& auth_context, co
 #endif
     if (IsOkStatusCode(result.code)) {
         result.device.authorized = true;
+    }
+    return result;
+}
+
+SdkTrueColorModeResult DeviceFacade::SwitchTrueColorMode(const AuthContext& auth_context,
+                                                         const SdkTrueColorModeRequest& request) const {
+    SdkTrueColorModeResult result;
+    if (request.device_id.empty()) {
+        result.code = ToCode(SdkStatusCode::InvalidParams);
+        result.message = "device_id required";
+        return result;
+    }
+    try {
+        const DeviceGetResult device_result = LookupDevice(auth_context, request.device_id);
+        if (!IsOkStatusCode(device_result.code)) {
+            result.code = device_result.code;
+            result.message = device_result.message;
+            return result;
+        }
+        if (!device_result.device.true_color_mode) {
+            result.code = ToCode(SdkStatusCode::DeviceModelUnsupported);
+            result.message = "device does not support true color mode";
+            return result;
+        }
+#if defined(_WIN32) && defined(SDK_USE_PRIVATE_PROVIDER)
+        result = SwitchProviderTrueColorModeWithCApi(request);
+#else
+        result = providers_.device_provider->SwitchTrueColorMode(request);
+#endif
+        // Never acknowledge a write the provider did not confirm, or a target
+        // different from the one requested (including malformed DLL responses).
+        if (IsOkStatusCode(result.code) && (!result.applied || result.enabled != request.enabled)) {
+            result.code = ToCode(SdkStatusCode::ProviderCallFailed);
+            result.message = "true color mode was not applied";
+            result.applied = false;
+        }
+    } catch (...) {
+        result.code = ToCode(SdkStatusCode::InternalError);
+        result.message = "true color mode command failed";
+        result.applied = false;
     }
     return result;
 }

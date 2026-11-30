@@ -487,6 +487,20 @@ if(BUILD_SDK_OPEN_TESTS)
     add_test(NAME sdk_open.auth_region_contract
              COMMAND sdk_open_auth_region_contract_test)
 
+    if(NOT (WIN32 AND SDK_OPEN_USE_PRIVATE_PROVIDER))
+        add_executable(sdk_open_device_true_color_mode_test
+            test/device_true_color_mode_test.cpp
+        )
+        target_include_directories(sdk_open_device_true_color_mode_test PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/providers/mock"
+        )
+        target_link_libraries(sdk_open_device_true_color_mode_test PRIVATE
+            sdk_open_runtime sdk_mock_providers
+        )
+        add_test(NAME sdk_open.device_true_color_mode COMMAND sdk_open_device_true_color_mode_test)
+        set_tests_properties(sdk_open.device_true_color_mode PROPERTIES TIMEOUT 30)
+    endif()
+
     add_executable(sdk_open_ocr_language_contract_test
         test/ocr_language_contract_test.cpp
     )

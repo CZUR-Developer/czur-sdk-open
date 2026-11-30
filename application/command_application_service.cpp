@@ -1979,6 +1979,7 @@ CommandApplicationService::CommandApplicationService(const SdkConfig& config,
     methods_.push_back(MakeMethod("auth.refresh_session", true, "Refresh the current bound session"));
     methods_.push_back(MakeMethod("auth.activate_offline", true, "Unlock one offline api key on this machine"));
     methods_.push_back(MakeMethod("auth.destroy_session", true, "Destroy the current bound session"));
+    methods_.push_back(MakeMethod("device.switchTrueColorMode", true, "Switch device hardware true color mode"));
     methods_.push_back(MakeMethod("device.list", true, "List devices visible to the current session"));
     methods_.push_back(MakeMethod("device.get", true, "Get one device visible to the current session"));
     methods_.push_back(MakeMethod("device.open", true, "Open a device"));
@@ -2145,6 +2146,9 @@ Json CommandApplicationService::HandleRequest(const std::string& connection_id, 
     }
     if (request.method == "auth.destroy_session") {
         return HandleAuthDestroySession(connection_id, request);
+    }
+    if (request.method == "device.switchTrueColorMode") {
+        return HandleDeviceSwitchTrueColorMode(connection_id, request);
     }
     if (request.method == "device.list") {
         return HandleDeviceList(connection_id, request);
@@ -3686,6 +3690,30 @@ Json CommandApplicationService::HandleDeviceList(const std::string& connection_i
     }
 
     return BuildWsResponse(request.request_id, SdkStatusCode::Ok, "ok", Json{{"devices", devices}, {"count", devices.size()}});
+}
+
+Json CommandApplicationService::HandleDeviceSwitchTrueColorMode(const std::string& connection_id, const Request& request) {
+    const AuthorizationService::SessionResult session_result = RequireCapability(connection_id, request.method);
+    if (!IsOkStatusCode(session_result.code)) {
+        return BuildWsResponse(request.request_id, session_result.code, session_result.message);
+    }
+    SdkTrueColorModeRequest mode_request;
+    mode_request.device_id = GetOptionalStringField(request.params, "device_id");
+    if (mode_request.device_id.empty()) {
+        return BuildWsResponse(request.request_id, SdkStatusCode::InvalidParams, "device_id required");
+    }
+    const Json::const_iterator enabled = request.params.find("enabled");
+    if (enabled == request.params.end() || !enabled->is_boolean()) {
+        return BuildWsResponse(request.request_id, SdkStatusCode::InvalidParams, "enabled must be a boolean");
+    }
+    mode_request.enabled = enabled->get<bool>();
+    const SdkTrueColorModeResult result = device_facade_.SwitchTrueColorMode(session_result.auth_context, mode_request);
+    if (!IsOkStatusCode(result.code)) {
+        return BuildWsResponse(request.request_id, result.code, result.message);
+    }
+    return BuildWsResponse(request.request_id, SdkStatusCode::Ok, "ok",
+                           Json{{"device_id", mode_request.device_id},
+                                {"enabled", result.enabled}, {"applied", result.applied}});
 }
 
 Json CommandApplicationService::HandleDeviceGet(const std::string& connection_id, const Request& request) {
@@ -6666,7 +6694,8 @@ Json CommandApplicationService::BuildDeviceJson(const SdkDeviceDescriptor& devic
         {"status", device.status},
         {"authorized", device.authorized},
         {"supports_video", device.supports_video},
-        {"features", Json{{"image_transfer_protocol", device.image_transfer_protocol}}},
+        {"features", Json{{"image_transfer_protocol", device.image_transfer_protocol},
+                          {"true_color_mode", device.true_color_mode}}},
         {"resolutions", resolutions},
     };
     if (include_capture_output) {

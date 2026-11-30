@@ -105,6 +105,60 @@ wss://127.0.0.1:18090
 }
 ```
 
+### `device.switchTrueColorMode`
+
+`device.list`、`device.get`、`device.open` 返回的 `features.true_color_mode` 表示机型是否支持真彩切换，不表示当前开关状态。该值读取当前机型配置的 `TrueColorMode`；配置缺失或为 `false` 时返回 `false`。现有 `features.image_transfer_protocol` 保持不变。SDK 不额外执行客户端的固件版本探测。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `device_id` | string | 必填非空设备 ID。 |
+| `enabled` | boolean | 必填；`true` 设置为照片模式（真彩开），`false` 设置为文档模式（真彩关）。缺失或类型错误均返回 `1002 InvalidParams`，不会默认关闭。 |
+
+- 要求有效绑定会话、对应 capability 和设备授权范围；不消耗采集或图像处理额度。
+- 先调用 `device.open`。预览中可以切换，不会主动停止或重启视频流；正在拍照采集时返回 `1201 DeviceBusy`。
+- 成功返回 `data.device_id`、`data.enabled` 和 `data.applied=true`。`enabled` 是成功提交的目标值，`applied` 表示底层指令返回成功，不代表从硬件回读了当前状态。
+- 设置仅即时生效；SDK 不持久化、不在重新打开设备时恢复，也不修改机型能力标记。此方法与图像后处理的 `color_mode` / `image.apply_color_mode` 无关。
+
+| 错误码 | 含义 |
+| --- | --- |
+| `1002 InvalidParams` | 必填参数缺失、为空或类型错误。 |
+| `1105 DeviceNotInAuthScope` | 设备不在当前会话授权范围。 |
+| `1200 DeviceNotFound` | 设备不存在。 |
+| `1201 DeviceBusy` | 设备正在拍照采集。 |
+| `1203 DeviceNotOpen` | 设备尚未打开。 |
+| `1204 DeviceModelUnsupported` | 机型配置未声明支持真彩切换。 |
+| `1901 ProviderNotReady` | Provider 或私有调用入口尚未就绪。 |
+| `1902 ProviderCallFailed` | 底层真彩切换指令失败。 |
+
+请求示例（先完成授权并打开支持该能力的设备；设备 ID 仅为示意）：
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "method": "device.switchTrueColorMode",
+  "params": {
+    "device_id": "mock-device-01",
+    "enabled": true
+  }
+}
+```
+
+成功响应示例：
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "device_id": "mock-device-01",
+    "enabled": true,
+    "applied": true
+  },
+  "ts": 1710000000
+}
+```
+
 ## 事件模型
 
 服务端主动事件与请求响应分离：

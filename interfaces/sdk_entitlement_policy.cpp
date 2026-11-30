@@ -42,6 +42,7 @@ void PushAlwaysSupportedCapabilities(std::vector<std::string>* capabilities) {
     capabilities->push_back("device.get");
     capabilities->push_back("device.open");
     capabilities->push_back("device.close");
+    capabilities->push_back("device.switchTrueColorMode");
     capabilities->push_back("capture.take");
     capabilities->push_back("capture.get");
     capabilities->push_back("capture.session.get");

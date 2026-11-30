@@ -269,6 +269,7 @@ public:
             "device.get",
             "device.open",
             "device.close",
+            "device.switchTrueColorMode",
             "capture.take",
             "capture.get",
             "capture.session.get",
@@ -447,6 +448,7 @@ public:
         first.authorized = true;
         first.supports_video = true;
         first.image_transfer_protocol = true;
+        first.true_color_mode = true;
         first.capture_output.target_size_supported = true;
         SdkOutputTargetSizeOption first_500;
         first_500.target_size = 500;
@@ -699,6 +701,27 @@ public:
     void SetDeviceEventSink(SdkDeviceEventCallback sink) override {
         std::lock_guard<std::mutex> lock(mu_);
         device_event_sink_ = std::move(sink);
+    }
+
+    SdkTrueColorModeResult SwitchTrueColorMode(const SdkTrueColorModeRequest& request) override {
+        SdkTrueColorModeResult result;
+        SdkDeviceOpenRequest get_request;
+        get_request.device_id = request.device_id;
+        const SdkDeviceOpenResult device_result = GetDevice(get_request);
+        if (!IsOkStatusCode(device_result.code)) {
+            result.code = device_result.code;
+            result.message = device_result.message;
+        } else if (!device_result.device.true_color_mode) {
+            result.code = ToCode(SdkStatusCode::DeviceModelUnsupported);
+            result.message = "device does not support true color mode";
+        } else if (!IsOpened(request.device_id)) {
+            result.code = ToCode(SdkStatusCode::DeviceNotOpen);
+            result.message = "device not open";
+        } else {
+            result.applied = true;
+            result.enabled = request.enabled;
+        }
+        return result;
     }
 
     SdkTurnDetectResult SetTurnDetect(const SdkTurnDetectRequest& request) override {

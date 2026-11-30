@@ -4,6 +4,14 @@
 
 All notable changes to the CZUR Open SDK are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Added the `features.true_color_mode` capability field to device descriptors.
+- Added `device.switchTrueColorMode` to enable or disable true-color mode.
+- Added true-color controls to the Web Demo.
+
 ## [0.1.3] - 2026-11-26
 
 ### Added

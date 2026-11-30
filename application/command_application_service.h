@@ -124,6 +124,7 @@ private:
     Json HandleAuthDestroySession(const std::string& connection_id, const Request& request);
     Json HandleDeviceList(const std::string& connection_id, const Request& request);
     Json HandleDeviceGet(const std::string& connection_id, const Request& request);
+    Json HandleDeviceSwitchTrueColorMode(const std::string& connection_id, const Request& request);
     Json HandleDeviceOpen(const std::string& connection_id, const Request& request);
     Json HandleDeviceClose(const std::string& connection_id, const Request& request);
     Json HandleCaptureTake(const std::string& connection_id, const Request& request);

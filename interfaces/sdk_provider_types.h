@@ -188,6 +188,8 @@ struct SdkDeviceDescriptor {
     bool authorized = false;
     bool supports_video = false;
     bool image_transfer_protocol = false;
+    // Device capability, not the currently selected hardware IQ mode.
+    bool true_color_mode = false;
     std::vector<SdkVideoResolution> resolutions;
     SdkCaptureOutputCapabilities capture_output;
 };
@@ -207,6 +209,18 @@ struct SdkDeviceOpenResult {
     SdkDeviceDescriptor device;
     // Optional unique SN read through a device command, never the UVC serial.
     std::string device_sn;
+};
+
+struct SdkTrueColorModeRequest {
+    std::string device_id;
+    bool enabled = false;
+};
+
+struct SdkTrueColorModeResult {
+    int code = ToCode(SdkStatusCode::Ok);
+    std::string message = "ok";
+    bool applied = false;
+    bool enabled = false;
 };
 
 struct SdkDeviceCloseRequest {

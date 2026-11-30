@@ -4,6 +4,14 @@
 
 本文档记录 CZUR Open SDK 项目的重要版本变更。
 
+## [Unreleased]
+
+### 新增
+
+- 设备描述新增真彩能力字段 `features.true_color_mode`。
+- 新增真彩模式切换接口 `device.switchTrueColorMode`。
+- Web Demo 新增真彩模式开关。
+
 ## [0.1.3] - 2026-11-26
 
 ### 新增
