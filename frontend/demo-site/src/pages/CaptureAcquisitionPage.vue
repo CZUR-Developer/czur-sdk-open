@@ -194,6 +194,10 @@
               Clear
             </button>
           </template>
+          <p v-if="fullPreviewLoading" class="mb-3 text-sm text-slate-500" role="status">
+            {{ t('pages.captureAcquisition.fullPreviewLoading') }}
+          </p>
+          <p v-if="fullPreviewError" class="mb-3 text-sm text-rose-600" role="alert">{{ fullPreviewError }}</p>
           <div v-if="capturePreviewCards.length > 0" class="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <article
               v-for="card in capturePreviewCards"
@@ -518,7 +522,8 @@ import {
   switchTrueColorMode,
 } from '../services/device-video';
 import type { EnhancePipeline, EnhanceWorkflow } from '../services/image-enhance-workflows';
-import { openImageViewer } from '../services/image-viewer';
+import { closeImageViewer, imageViewerState, openImageViewer } from '../services/image-viewer';
+import { findFullSizeCaptureAsset } from '../utils/capture-preview.js';
 import { buildAssetApiUrl, type CommandEvent } from '../services/protocol';
 import { recordInternalRuntimeEvent, recordRuntimeEvent, runtimeRecordState } from '../services/runtime-records';
 
@@ -587,6 +592,8 @@ interface CaptureResult {
 
 interface CapturePreviewCard {
   id: string;
+  resultId: string;
+  displayAssetId: string;
   filename: string;
   status: string;
   resolution: string;
@@ -743,6 +750,10 @@ const captureSessionSummary = ref<CaptureSessionSummary>({
 });
 const activeCaptureTasks = new Set<string>();
 const thumbnailRequests = new Map<string, number>();
+const fullPreviewLoading = ref(false);
+const fullPreviewError = ref('');
+let fullPreviewRequest = 0;
+let fullPreviewObjectUrl = '';
 let commandEventUnsubscribe: (() => void) | null = null;
 const suppressAutoOpen = ref(false);
 const captureVideoCanvas = ref<HTMLCanvasElement | null>(null);
@@ -1011,6 +1022,8 @@ const capturePreviewCards = computed<CapturePreviewCard[]>(() =>
       return [
         {
           id: result.id,
+          resultId: result.id,
+          displayAssetId: result.thumbnailAssetId,
           filename: result.filename,
           status: result.status,
           resolution: result.resolution,
@@ -1024,6 +1037,8 @@ const capturePreviewCards = computed<CapturePreviewCard[]>(() =>
     }
     return result.previews.map((preview, index) => ({
       id: preview.id,
+      resultId: result.id,
+      displayAssetId: preview.assetId,
       filename: result.previews.length === 1 ? result.filename : `${result.filename} #${index + 1}`,
       status: result.status,
       resolution: result.resolution,
@@ -1053,6 +1068,7 @@ const eventItems = computed<TimelineItem[]>(() =>
 watch(
   () => [authSessionState.commandState, authSessionState.sessionToken] as const,
   ([state, sessionToken]) => {
+    resetFullPreview();
     commandEventUnsubscribe?.();
     commandEventUnsubscribe = null;
     if (state === 'success' && sessionToken) {
@@ -1152,6 +1168,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  resetFullPreview();
   commandEventUnsubscribe?.();
   commandEventUnsubscribe = null;
   revokeAllThumbnailObjectUrls();
@@ -1744,6 +1761,7 @@ function updateCapturePreview(resultId: string, previewId: string, patch: Partia
 }
 
 function clearCaptureResults(): void {
+  resetFullPreview();
   revokeAllThumbnailObjectUrls();
   captureResults.value = [];
   activeCaptureTasks.clear();
@@ -1755,15 +1773,56 @@ function clearCaptureResults(): void {
   });
 }
 
-function openCapturePreviewViewer(card: CapturePreviewCard): void {
-  if (!card.thumbnailObjectUrl) {
+function resetFullPreview(): void {
+  fullPreviewRequest += 1;
+  fullPreviewLoading.value = false;
+  fullPreviewError.value = '';
+  if (fullPreviewObjectUrl) {
+    if (imageViewerState.src === fullPreviewObjectUrl) closeImageViewer();
+    URL.revokeObjectURL(fullPreviewObjectUrl);
+    fullPreviewObjectUrl = '';
+  }
+}
+
+async function openCapturePreviewViewer(card: CapturePreviewCard): Promise<void> {
+  resetFullPreview();
+  const request = fullPreviewRequest;
+  const row = captureResults.value.find((item) => item.id === card.resultId);
+  const asset = findFullSizeCaptureAsset(row?.assets ?? [], card.thumbnailAssetKind, card.displayAssetId);
+  const sessionToken = authSessionState.sessionToken;
+  if (!asset || !sessionToken) {
+    fullPreviewError.value = t(asset ? 'pages.captureAcquisition.thumbnailAuthMissing' : 'pages.captureAcquisition.fullPreviewUnavailable');
     return;
   }
-  openImageViewer({
-    src: card.thumbnailObjectUrl,
-    title: card.filename,
-    subtitle: [card.thumbnailAssetKind, card.resolution, card.status].filter(Boolean).join(' · '),
-  });
+  fullPreviewLoading.value = true;
+  try {
+    const response = await fetch(resolveAssetUrl(assetAccessPath(asset)), {
+      headers: { Authorization: `Bearer ${sessionToken}` },
+    });
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`.trim());
+    const contentType = response.headers.get('content-type') || asset.contentType;
+    if (!contentType.toLowerCase().startsWith('image/')) {
+      throw new Error(`unexpected content-type: ${contentType || 'unknown'}`);
+    }
+    let blob = await response.blob();
+    if (!blob.type.toLowerCase().startsWith('image/') && contentType) {
+      blob = blob.slice(0, blob.size, contentType);
+    }
+    // Clear, unmount, auth changes, and a newer click invalidate old downloads.
+    if (request !== fullPreviewRequest || sessionToken !== authSessionState.sessionToken ||
+        !captureResults.value.some((item) => item.id === card.resultId)) return;
+    fullPreviewObjectUrl = URL.createObjectURL(blob);
+    openImageViewer({
+      src: fullPreviewObjectUrl,
+      title: card.filename,
+      subtitle: [asset.kind, card.resolution, card.status].filter(Boolean).join(' · '),
+    });
+  } catch (error) {
+    if (request !== fullPreviewRequest) return;
+    fullPreviewError.value = `${t('pages.captureAcquisition.fullPreviewLoadFailed')}: ${error instanceof Error ? error.message : String(error)}`;
+  } finally {
+    if (request === fullPreviewRequest) fullPreviewLoading.value = false;
+  }
 }
 
 function selectDisplayAssets(assets: CaptureAssetPayload[]): CaptureAssetPayload[] {
