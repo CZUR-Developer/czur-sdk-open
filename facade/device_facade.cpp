@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "device_facade.h"
+#include "true_color_mode_result_json.h"
+
+#include <sstream>
+
+#include "sdk_logger.h"
 
 #if defined(_WIN32) && defined(SDK_USE_PRIVATE_PROVIDER)
 #include <map>
@@ -11,13 +16,24 @@
 #include <windows.h>
 
 #include "sdk_json_utils.h"
-#include "sdk_logger.h"
 #endif
 
 namespace editor {
 namespace sdk {
 
 namespace {
+
+std::string FormatOutputTargetSizeList(const std::vector<SdkOutputTargetSizeOption>& options) {
+    std::ostringstream oss;
+    for (std::vector<SdkOutputTargetSizeOption>::const_iterator it = options.begin(); it != options.end(); ++it) {
+        if (it != options.begin()) {
+            oss << ",";
+        }
+        oss << it->target_size;
+    }
+    return oss.str();
+}
+
 
 #if defined(_WIN32) && defined(SDK_USE_PRIVATE_PROVIDER)
 
@@ -32,6 +48,7 @@ struct PrivateDeviceCApi {
     PrivateDeviceJsonFn get_device = NULL;
     PrivateDeviceJsonFn open_device = NULL;
     PrivateDeviceJsonFn close_device = NULL;
+    PrivateDeviceJsonFn switch_true_color_mode = NULL;
     PrivateDeviceJsonFn capture_still = NULL;
     PrivateDeviceVideoStartJsonFn start_video = NULL;
     PrivateDeviceJsonFn stop_video = NULL;
@@ -87,6 +104,8 @@ PrivateDeviceCApi& GetPrivateDeviceCApi() {
         ::GetProcAddress(api.module, "czur_sdk_private_device_get_json"));
     api.open_device = reinterpret_cast<PrivateDeviceJsonFn>(
         ::GetProcAddress(api.module, "czur_sdk_private_device_open_json"));
+    api.switch_true_color_mode = reinterpret_cast<PrivateDeviceJsonFn>(
+        ::GetProcAddress(api.module, "czur_sdk_private_device_switch_true_color_mode_json"));
     api.close_device = reinterpret_cast<PrivateDeviceJsonFn>(
         ::GetProcAddress(api.module, "czur_sdk_private_device_close_json"));
     api.capture_still = reinterpret_cast<PrivateDeviceJsonFn>(
@@ -200,6 +219,7 @@ SdkDeviceDescriptor DeviceDescriptorFromJson(const Json& value) {
     device.authorized = BoolField(value, "authorized");
     device.supports_video = BoolField(value, "supports_video");
     device.image_transfer_protocol = BoolField(value, "image_transfer_protocol");
+    device.true_color_mode = BoolField(value, "true_color_mode");
 
     Json::const_iterator resolutions_it = value.find("resolutions");
     if (resolutions_it != value.end() && resolutions_it->is_array()) {
@@ -331,6 +351,21 @@ SdkDeviceOpenResult OpenProviderDeviceWithCApi(const SdkDeviceOpenRequest& reque
         result.device = DeviceDescriptorFromJson(*device_it);
     }
     return result;
+}
+
+SdkTrueColorModeResult SwitchProviderTrueColorModeWithCApi(const SdkTrueColorModeRequest& request) {
+    SdkTrueColorModeResult result;
+    PrivateDeviceCApi& api = GetPrivateDeviceCApi();
+    Json response;
+    std::string error;
+    if (!InvokePrivateDeviceCApi(api.switch_true_color_mode,
+                                 Json{{"device_id", request.device_id}, {"enabled", request.enabled}},
+                                 &response, &error)) {
+        result.code = ToCode(SdkStatusCode::ProviderNotReady);
+        result.message = error;
+        return result;
+    }
+    return DecodeTrueColorModeResult(response);
 }
 
 SdkDeviceCloseResult CloseProviderDeviceWithCApi(const SdkDeviceCloseRequest& request) {
@@ -718,6 +753,10 @@ DeviceGetResult DeviceFacade::LookupDevice(const AuthContext& auth_context, cons
     return result;
 }
 
+DeviceGetResult DeviceFacade::CheckDeviceAccess(const AuthContext& auth_context, const std::string& device_id) const {
+    return LookupDevice(auth_context, device_id);
+}
+
 DeviceGetResult DeviceFacade::GetDevice(const AuthContext& auth_context, const std::string& device_id) const {
     DeviceGetResult result = LookupDevice(auth_context, device_id);
     if (!IsOkStatusCode(result.code)) {
@@ -741,6 +780,69 @@ DeviceGetResult DeviceFacade::GetDevice(const AuthContext& auth_context, const s
     return result;
 }
 
+int DeviceFacade::ApplyCaptureOutputCapabilities(const AuthContext& auth_context,
+                                                              SdkCaptureProfile* profile,
+                                                              std::string* message) const {
+    if (profile == NULL || profile->output_target_size <= 0) {
+        return ToCode(SdkStatusCode::Ok);
+    }
+    if (profile->device_id.empty()) {
+        if (message != NULL) {
+            *message = "device_id required for output.target_size";
+        }
+        return ToCode(SdkStatusCode::InvalidParams);
+    }
+
+    const DeviceGetResult device_result = GetDevice(auth_context, profile->device_id);
+    if (!IsOkStatusCode(device_result.code)) {
+        if (message != NULL) {
+            *message = device_result.message;
+        }
+        return device_result.code;
+    }
+
+    const SdkCaptureOutputCapabilities& capabilities = device_result.device.capture_output;
+    if (!capabilities.target_size_supported || capabilities.target_sizes.empty()) {
+        SDK_OPEN_LOG_INFO("[command_application] output.target_size ignored device={} target_size={} reason=unsupported",
+                          profile->device_id,
+                          profile->output_target_size);
+        profile->output_target_size = 0;
+        profile->output_target_width = 0;
+        profile->output_target_height = 0;
+        return ToCode(SdkStatusCode::Ok);
+    }
+
+    for (std::vector<SdkOutputTargetSizeOption>::const_iterator it = capabilities.target_sizes.begin();
+         it != capabilities.target_sizes.end();
+         ++it) {
+        if (it->target_size != profile->output_target_size) {
+            continue;
+        }
+        int target_width = it->width;
+        int target_height = it->height;
+        if (target_width <= 0 || target_height <= 0) {
+            ResolveSdkOutputTargetSize(it->target_size, &target_width, &target_height);
+        }
+        if (target_width <= 0 || target_height <= 0) {
+            if (message != NULL) {
+                *message = "unsupported output.target_size: " + std::to_string(profile->output_target_size);
+            }
+            return ToCode(SdkStatusCode::InvalidParams);
+        }
+        profile->output_target_width = target_width;
+        profile->output_target_height = target_height;
+        return ToCode(SdkStatusCode::Ok);
+    }
+
+    const std::string allowed = FormatOutputTargetSizeList(capabilities.target_sizes);
+    if (message != NULL) {
+        *message = allowed.empty()
+            ? "unsupported output.target_size: " + std::to_string(profile->output_target_size)
+            : "unsupported output.target_size: " + std::to_string(profile->output_target_size) + ", allowed: " + allowed;
+    }
+    return ToCode(SdkStatusCode::InvalidParams);
+}
+
 SdkDeviceOpenResult DeviceFacade::OpenDevice(const AuthContext& auth_context, const SdkDeviceOpenRequest& request) const {
     SdkDeviceOpenResult result;
     const DeviceGetResult device_result = LookupDevice(auth_context, request.device_id);
@@ -757,6 +859,46 @@ SdkDeviceOpenResult DeviceFacade::OpenDevice(const AuthContext& auth_context, co
 #endif
     if (IsOkStatusCode(result.code)) {
         result.device.authorized = true;
+    }
+    return result;
+}
+
+SdkTrueColorModeResult DeviceFacade::SwitchTrueColorMode(const AuthContext& auth_context,
+                                                         const SdkTrueColorModeRequest& request) const {
+    SdkTrueColorModeResult result;
+    if (request.device_id.empty()) {
+        result.code = ToCode(SdkStatusCode::InvalidParams);
+        result.message = "device_id required";
+        return result;
+    }
+    try {
+        const DeviceGetResult device_result = LookupDevice(auth_context, request.device_id);
+        if (!IsOkStatusCode(device_result.code)) {
+            result.code = device_result.code;
+            result.message = device_result.message;
+            return result;
+        }
+        if (!device_result.device.true_color_mode) {
+            result.code = ToCode(SdkStatusCode::DeviceModelUnsupported);
+            result.message = "device does not support true color mode";
+            return result;
+        }
+#if defined(_WIN32) && defined(SDK_USE_PRIVATE_PROVIDER)
+        result = SwitchProviderTrueColorModeWithCApi(request);
+#else
+        result = providers_.device_provider->SwitchTrueColorMode(request);
+#endif
+        // Never acknowledge a write the provider did not confirm, or a target
+        // different from the one requested (including malformed DLL responses).
+        if (IsOkStatusCode(result.code) && (!result.applied || result.enabled != request.enabled)) {
+            result.code = ToCode(SdkStatusCode::ProviderCallFailed);
+            result.message = "true color mode was not applied";
+            result.applied = false;
+        }
+    } catch (...) {
+        result.code = ToCode(SdkStatusCode::InternalError);
+        result.message = "true color mode command failed";
+        result.applied = false;
     }
     return result;
 }

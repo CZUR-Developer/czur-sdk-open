@@ -42,6 +42,7 @@ wss://127.0.0.1:18090
 - `system.*` 可直接调用
 - `auth.create_session` 校验 API Key 并签发连接绑定的 `session_token`
 - `auth.get_context` 返回当前 `auth_context`
+- `auth_context.region` 和管理接口 `/api/auth` 的 `sessions[].region` 透出 API Key 已解析区域（`cn` / `global`，或旧 Key 未声明区域时的 `default`），创建、刷新和查询会话时保留。旧 API Key 的 payload 缺少区域时由 codec 返回 `default`；旧 session token 或未提供区域的 Provider 返回空串，界面显示未设置，不按语言、IP 或设备推断区域。该字段仅供展示，不改变授权判断或服务地址。
 - `auth.activate_offline` 可把一个离线 API Key 从受限状态升级为本机解封状态
 - `auth.refresh_session` 用于轮换会话 token
 - 业务方法默认复用当前连接绑定的会话
@@ -104,6 +105,60 @@ wss://127.0.0.1:18090
 }
 ```
 
+### `device.switchTrueColorMode`
+
+`device.list`、`device.get`、`device.open` 返回的 `features.true_color_mode` 表示机型是否支持真彩切换，不表示当前开关状态。该值读取当前机型配置的 `TrueColorMode`；配置缺失或为 `false` 时返回 `false`。现有 `features.image_transfer_protocol` 保持不变。SDK 不额外执行客户端的固件版本探测。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `device_id` | string | 必填非空设备 ID。 |
+| `enabled` | boolean | 必填；`true` 设置为照片模式（真彩开），`false` 设置为文档模式（真彩关）。缺失或类型错误均返回 `1002 InvalidParams`，不会默认关闭。 |
+
+- 要求有效绑定会话、对应 capability 和设备授权范围；不消耗采集或图像处理额度。
+- 先调用 `device.open`。预览中可以切换，不会主动停止或重启视频流；正在拍照采集时返回 `1201 DeviceBusy`。
+- 成功返回 `data.device_id`、`data.enabled` 和 `data.applied=true`。`enabled` 是成功提交的目标值，`applied` 表示底层指令返回成功，不代表从硬件回读了当前状态。
+- 设置仅即时生效；SDK 不持久化、不在重新打开设备时恢复，也不修改机型能力标记。此方法与图像后处理的 `color_mode` / `image.apply_color_mode` 无关。
+
+| 错误码 | 含义 |
+| --- | --- |
+| `1002 InvalidParams` | 必填参数缺失、为空或类型错误。 |
+| `1105 DeviceNotInAuthScope` | 设备不在当前会话授权范围。 |
+| `1200 DeviceNotFound` | 设备不存在。 |
+| `1201 DeviceBusy` | 设备正在拍照采集。 |
+| `1203 DeviceNotOpen` | 设备尚未打开。 |
+| `1204 DeviceModelUnsupported` | 机型配置未声明支持真彩切换。 |
+| `1901 ProviderNotReady` | Provider 或私有调用入口尚未就绪。 |
+| `1902 ProviderCallFailed` | 底层真彩切换指令失败。 |
+
+请求示例（先完成授权并打开支持该能力的设备；设备 ID 仅为示意）：
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "method": "device.switchTrueColorMode",
+  "params": {
+    "device_id": "mock-device-01",
+    "enabled": true
+  }
+}
+```
+
+成功响应示例：
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "device_id": "mock-device-01",
+    "enabled": true,
+    "applied": true
+  },
+  "ts": 1710000000
+}
+```
+
 ## 事件模型
 
 服务端主动事件与请求响应分离：
@@ -156,6 +211,7 @@ wss://127.0.0.1:18090
       "licensed_account_type_code": 1,
       "auth_scene": "plugin",
       "license_mode": "offline_api_key",
+      "region": "cn",
       "host_auth_mode": "activation_required",
       "entitlement_state": "offline_trial",
       "commercial_authorized": false,
@@ -464,13 +520,27 @@ OCR 任务查询/取消示例：
 
 条码识别示例：
 
+不传 `formats` 或传空数组时，默认识别 QR、Data Matrix、PDF417、Aztec、MaxiCode、
+Code39、Code93、Code128、Codabar、ITF、EAN8/13、UPCA/E、RSS14 与 RSS Expanded。
+传入 `formats` 时仅识别选中的码制；例如 `["datamatrix"]`，也接受现有的
+`data_matrix`、`qr_code`、`code_128` 等别名及大小写变体。`detect_type` 仍作为旧参数别名。
+`upc_ean_extension` 需与 EAN/UPC 主码制组合使用，不能独立识别。
+
+静态识别使用客户端与 SDK 共用的公共模块，保留原始分辨率并执行有限的二值化增强。
+Windows/macOS 使用 ZXing-C++ 3.1.1，每轮读取多个码；Linux 保留现有旧引擎，
+每轮单码，增加旋转、反色及二值化重试，再合并各轮结果。Linux 不保证完整多码覆盖，
+也不保证复杂样图的 20/20 检出率，不要求升级现有 Ubuntu 镜像或编译器。
+响应的 `detected` 表示是否至少检测到一个码，`count` 等于 `barcodes` 数组长度。
+每项保留原有的 `format` 数值和 `format_name`，`text` 为解码文本，`points` 为原图坐标（新版为四角，Linux 旧引擎保留原生点集，部分一维码为两个点）。
+结果按从上到下、同一行从左到右排列；不同位置的相同内容保留为多个码。
+低对比度大图的增强识别需要更多处理时间。实时视频识别仍使用原有采集链路。
+
 ```json
 {
   "request_id": "req-barcode-001",
   "method": "recognition.barcode_detect",
   "params": {
-    "input_upload_id": "img-1760000000-1",
-    "formats": ["qrcode", "pdf417", "code128"]
+    "input_upload_id": "img-1760000000-1"
   }
 }
 ```

@@ -106,6 +106,60 @@ Partial `data` example with an illustrative SN; all other response fields remain
 }
 ```
 
+### `device.switchTrueColorMode`
+
+`features.true_color_mode` in `device.list`, `device.get`, and `device.open` reports whether the model supports true-color switching, not whether true color is currently enabled. The value comes from `TrueColorMode` in the current model configuration; a missing or `false` entry returns `false`. Existing `features.image_transfer_protocol` behavior is unchanged. The SDK does not add the client's firmware-version probing.
+
+| Parameter | Type | Notes |
+| --- | --- | --- |
+| `device_id` | string | Required, non-empty device ID. |
+| `enabled` | boolean | Required. `true` selects photo mode (true color on); `false` selects document mode (true color off). A missing or incorrectly typed value returns `1002 InvalidParams`; it does not default to off. |
+
+- Requires a valid bound session, matching capability, and device auth scope. Does not consume capture or image-processing quota.
+- Call `device.open` first. Switching is allowed during preview and does not actively stop or restart the video stream. An active still capture returns `1201 DeviceBusy`.
+- Success returns `data.device_id`, `data.enabled`, and `data.applied=true`. `enabled` echoes the successfully submitted target; `applied` means the underlying command succeeded, not that the hardware state was read back.
+- Applies immediately only. The SDK does not persist the choice, restore it when reopening the device, or change the model capability flag. This method is separate from image post-processing through `color_mode` / `image.apply_color_mode`.
+
+| Error | Meaning |
+| --- | --- |
+| `1002 InvalidParams` | A required parameter is missing, empty, or incorrectly typed. |
+| `1105 DeviceNotInAuthScope` | Device is outside the current session's auth scope. |
+| `1200 DeviceNotFound` | Device does not exist. |
+| `1201 DeviceBusy` | A still capture is in progress. |
+| `1203 DeviceNotOpen` | Device is not open. |
+| `1204 DeviceModelUnsupported` | Model configuration does not declare true-color switching support. |
+| `1901 ProviderNotReady` | Provider or private entry point is not ready. |
+| `1902 ProviderCallFailed` | The underlying true-color switch command failed. |
+
+Request example (authenticate and open a supported device first; the device ID is illustrative):
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "method": "device.switchTrueColorMode",
+  "params": {
+    "device_id": "mock-device-01",
+    "enabled": true
+  }
+}
+```
+
+Successful response example:
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "device_id": "mock-device-01",
+    "enabled": true,
+    "applied": true
+  },
+  "ts": 1710000000
+}
+```
+
 ## Event Shape
 
 Server-pushed events stay separate from request/response traffic:
@@ -466,13 +520,34 @@ OCR task query/cancel examples:
 
 Barcode detection example:
 
+Omitting `formats` or passing an empty array enables QR, Data Matrix, PDF417,
+Aztec, MaxiCode, Code39, Code93, Code128, Codabar, ITF, EAN8/13, UPCA/E, RSS14,
+and RSS Expanded. An explicit list restricts detection, for example `["datamatrix"]`.
+Existing aliases such as `data_matrix`, `qr_code`, and `code_128` remain accepted,
+case-insensitively. `detect_type` remains a legacy parameter alias.
+`upc_ean_extension` is an EAN/UPC modifier and cannot be read independently.
+
+Static detection uses the shared client/SDK module at the original resolution with
+bounded binarization passes. Windows/macOS use ZXing-C++ 3.1.1 and read multiple
+symbols per pass. Linux keeps the existing legacy decoder, reads one symbol per
+pass, tries rotation/inversion and binarization, and merges results. Linux does not
+guarantee full multi-symbol coverage or 20/20 detection of difficult samples; its
+Ubuntu image and compiler requirements remain unchanged.
+
+`detected` means at least one symbol was read; `count` equals the length of `barcodes`.
+Each entry retains the legacy `format` ID and `format_name`, decoded `text`, and
+`points` in original-image coordinates. The modern backend returns four corners;
+Linux retains native decoder points, including two-point positions for some linear
+codes. Results are ordered top to bottom and left to right within a row. Identical
+content at different positions remains separate. Enhanced decoding of large images
+takes additional processing time. Realtime recognition uses the existing capture pipeline.
+
 ```json
 {
   "request_id": "req-barcode-001",
   "method": "recognition.barcode_detect",
   "params": {
-    "input_upload_id": "img-1760000000-1",
-    "formats": ["qrcode", "pdf417", "code128"]
+    "input_upload_id": "img-1760000000-1"
   }
 }
 ```

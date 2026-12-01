@@ -4,6 +4,40 @@
 
 All notable changes to the CZUR Open SDK are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Added the `features.true_color_mode` capability field to device descriptors.
+- Added `device.switchTrueColorMode` to enable or disable true-color mode.
+- Added true-color controls to the Web Demo.
+
+## [0.1.3] - 2026-11-26
+
+### Added
+
+- Added `region` metadata to API Key generation and parsing, preserving the value through the auth context, session lifecycle, Demo site, and Admin site's recent auth events. Legacy API Keys without a declared region are reported as `default`.
+
+### Fixed
+
+- Fixed OCR runtime compatibility issues on Linux ARM builds.
+- Fixed other known issues to improve SDK Open runtime stability and package usability.
+
+## [0.1.2] - 2026-11-06
+### Fixed
+
+- Fixed macOS installation and upgrade failures caused by partially migrated TLS certificate/key pairs or unreadable installer-managed private keys. Managed credentials are now synchronized and recovered as one validated set, while valid customer-provided credentials remain unchanged.
+- Fixed SDK Open LaunchAgent startup after a fresh installation, upgrade, certificate rotation, or login on both Apple Silicon and Intel Macs. The 397-day leaf-certificate lifetime and 90-day renewal window remain unchanged.
+  
+## [0.1.1] - 2026-11-05
+
+### Changed
+
+- Improved static barcode and QR code recognition on Windows and macOS, including Data Matrix and recognition of rotated, inverted, low-contrast, and colored-label images.
+- Improved detection of multiple barcodes in a single image, preserving identical content at different positions while removing duplicate detections of the same barcode.
+- Optimized static recognition efficiency by avoiding repeated decoding of identical image inputs and processing independent scan passes in parallel on Windows and macOS.
+
+
 ## [0.1.0] - 2026-10-23
 
 ### Fixed

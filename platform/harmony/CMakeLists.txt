@@ -63,6 +63,7 @@ endmacro()
 # SANE/TWAIN and their desktop helpers remain outside this target.
 add_subdirectory("${SDK_OPEN_REPO_ROOT}/src/module/devices" sdk_harmony_devices)
 add_subdirectory("${SDK_OPEN_REPO_ROOT}/src/module/utils" sdk_harmony_utils)
+target_include_directories(utils_lib PRIVATE "${SDK_OPEN_THIRD_PARTY_ROOT}/mupdf/include/ohos")
 add_subdirectory("${SDK_OPEN_REPO_ROOT}/src/module/imgengine" sdk_harmony_imgengine)
 add_subdirectory("${SDK_OPEN_REPO_ROOT}/src/module/pdf" sdk_harmony_pdf)
 add_subdirectory("${SDK_OPEN_REPO_ROOT}/src/module/ofd" sdk_harmony_ofd)

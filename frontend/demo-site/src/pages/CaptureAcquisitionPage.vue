@@ -130,6 +130,25 @@
                     </span>
                   </label>
 
+                  <div v-if="deviceVideoState.features.true_color_mode" class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">{{ t('pages.captureAcquisition.trueColorMode') }}</p>
+                    <p class="mt-1 text-xs text-slate-500" aria-live="polite">{{ trueColorStatusLabel }}</p>
+                    <div class="mt-2 grid grid-cols-2 gap-2">
+                      <button type="button" class="control-button" :disabled="!canSwitchTrueColor" @click="switchTrueColorMode(true)">
+                        {{ t('pages.captureAcquisition.trueColorEnable') }}
+                      </button>
+                      <button type="button" class="control-button" :disabled="!canSwitchTrueColor" @click="switchTrueColorMode(false)">
+                        {{ t('pages.captureAcquisition.trueColorDisable') }}
+                      </button>
+                    </div>
+                    <p v-if="deviceVideoState.trueColorState === 'running'" class="mt-2 text-xs text-cyan-700" role="status">
+                      {{ t('pages.captureAcquisition.trueColorApplying') }}
+                    </p>
+                    <p v-if="deviceVideoState.trueColorErrorMessage" class="mt-2 break-words text-xs text-rose-600" role="alert">
+                      {{ deviceVideoState.trueColorErrorMessage }}
+                    </p>
+                  </div>
+
                   <div class="grid grid-cols-2 gap-2">
                     <button type="button" class="control-button" :disabled="!deviceVideoState.selectedDeviceId" @click="loadDeviceDetail">
                       device.get
@@ -506,6 +525,7 @@ import {
   setVideoProfile,
   startVideo,
   stopVideo,
+  switchTrueColorMode,
 } from '../services/device-video';
 import type { EnhancePipeline, EnhanceWorkflow } from '../services/image-enhance-workflows';
 import { closeImageViewer, imageViewerState, openImageViewer } from '../services/image-viewer';
@@ -746,6 +766,15 @@ const selectedAreaDragStart = ref<ImagePoint | null>(null);
 const selectedAreaDragging = ref(false);
 
 const canLoadDevices = computed(() => authSessionState.commandState === 'success' && Boolean(authSessionState.sessionToken));
+const canSwitchTrueColor = computed(() =>
+  canLoadDevices.value && deviceVideoState.features.true_color_mode && deviceVideoState.opened &&
+  deviceVideoState.trueColorState !== 'running' && deviceVideoState.openState !== 'running' && deviceVideoState.closeState !== 'running',
+);
+const trueColorStatusLabel = computed(() => t(deviceVideoState.trueColorMode === null
+  ? 'pages.captureAcquisition.trueColorNotSet'
+  : deviceVideoState.trueColorMode
+    ? 'pages.captureAcquisition.trueColorLastEnabled'
+    : 'pages.captureAcquisition.trueColorLastDisabled'));
 const canCapture = computed(() =>
   Boolean(deviceVideoState.selectedDeviceId && deviceVideoState.opened && deviceVideoState.streamId && deviceVideoState.videoState === 'success') &&
   (captureConfig.pageProcessing !== 'selected_area' || Boolean(selectedAreaRect.value)),
