@@ -4,6 +4,7 @@
 #include "image_enhance_task_service.h"
 
 #include "image_enhance_quota.h"
+#include "online_ai_image_step.h"
 
 #include <algorithm>
 #include <cctype>
@@ -310,6 +311,7 @@ SdkImageEnhanceTaskResult ImageEnhanceTaskService::StartTask(const SdkImageEnhan
     }
 
     SdkImageEnhanceTaskRequest task_request = request;
+    if (providers_.online_ai_provider) task_request.online_request_prefix = NewOnlineAiClientRequestId();
     task_request.output_dir = output_dir;
     if (task_request.pipeline.target.output_dir.empty()) {
         task_request.pipeline.target.output_dir = output_dir;
@@ -610,8 +612,27 @@ void ImageEnhanceTaskService::RunTaskImpl(const std::string& task_id, SdkImageEn
         step_request.output_dir = JoinLocalPath(request.output_dir, "step-" + std::to_string(i + 1));
         step_request.online_api_key = request.online_api_key;
         step_request.online_base_url = request.online_base_url;
+        step_request.online_request_prefix = request.online_request_prefix;
+        step_request.online_region = request.online_region;
         EnsureDirectoryRecursive(step_request.output_dir);
-        const SdkImageEnhanceStepResult step_result = providers_.image_enhance_provider->RunStep(step_request);
+        const bool open_ai_step = providers_.online_ai_provider && IsOnlineAiImageCapability(step.type);
+        const SdkImageEnhanceStepResult step_result = open_ai_step
+            ? ExecuteOnlineAiImageStep(providers_, step_request, static_cast<std::size_t>(i), [this, &task_id]() {
+                  std::lock_guard<std::mutex> lock(mu_);
+                  return cancel_requested_.find(task_id) != cancel_requested_.end();
+              })
+            : providers_.image_enhance_provider->RunStep(step_request);
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (cancel_requested_.find(task_id) != cancel_requested_.end()) {
+                SdkImageEnhanceTaskSnapshot& task = tasks_[task_id];
+                task.status = "cancelled";
+                task.phase = "cancelled";
+                task.progress = 100;
+                task.cancel_requested = true;
+                return;
+            }
+        }
 
         bool should_fail = !IsOkStatusCode(step_result.code);
         const bool skip_on_error = step.on_error == "skip";
@@ -651,7 +672,7 @@ void ImageEnhanceTaskService::RunTaskImpl(const std::string& task_id, SdkImageEn
                     pages = step_result.pages;
                     task.pages = pages;
                     task.output_page_count = static_cast<int>(pages.size());
-                    if (successful_online_step) {
+                    if (successful_online_step && request.confirm_online_enhance_quota) {
                         online_usage_by_capability[online_capability] += online_usage_amount > 0 ? online_usage_amount : 1;
                     }
                 }
@@ -807,7 +828,9 @@ void ImageEnhanceTaskService::RunTaskImpl(const std::string& task_id, SdkImageEn
         quota_credentials.online_session_token = request.online_session_token;
         quota_credentials.authz_base_url = request.authz_base_url;
         const QuotaConsumeResult quota_result =
-            ConfirmOnlineEnhanceQuota(providers_, quota_credentials, task_id, online_usage_by_capability);
+            request.confirm_online_enhance_quota
+                ? ConfirmOnlineEnhanceQuota(providers_, quota_credentials, task_id, online_usage_by_capability)
+                : QuotaConsumeResult();
         if (!IsOkStatusCode(quota_result.code)) {
             final_task.status = "failed";
             final_task.phase = "failed";

@@ -48,7 +48,7 @@ test('demo languages match the public SDK OCR language header', () => {
   assert.deepEqual(SDK_OCR_LANGUAGES, headerLanguages);
 });
 
-test('demo languages match the parent client enabled set when checked out in CapEditor', (context) => {
+test('published SDK languages remain an enabled subset of the parent client languages', (context) => {
   const clientPath = path.resolve(demoDirectory, '../../../../views/src/features/ocr/czOcrLanguages.ts');
   if (!fs.existsSync(clientPath)) {
     context.skip('parent CapEditor client source is not present in this checkout');
@@ -61,6 +61,13 @@ test('demo languages match the parent client enabled set when checked out in Cap
   assert.ok(disabledBlock, 'CZOCR_DISABLED_LANGUAGE_CODES was not found in czOcrLanguages.ts');
   const disabled = new Set([...disabledBlock.matchAll(/'([^']+)'/g)].map((match) => match[1]));
   const enabled = definitions.filter((language) => !disabled.has(language));
-  assert.deepEqual(new Set(SDK_OCR_LANGUAGES), new Set(enabled));
+  // The public SDK header is the API contract (checked above), not the parent
+  // client's evolving language menu. Client-only additions such as vi must not
+  // silently expand the SDK contract without validating its packaged engine.
+  const enabledSet = new Set(enabled);
+  for (const language of SDK_OCR_LANGUAGES) {
+    assert.ok(enabledSet.has(language), `SDK language ${language} is disabled or missing in the client`);
+  }
+  assert.equal(new Set(SDK_OCR_LANGUAGES).size, SDK_OCR_LANGUAGES.length);
   assert.equal(SDK_OCR_LANGUAGES.length, 90);
 });

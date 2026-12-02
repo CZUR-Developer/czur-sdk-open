@@ -635,3 +635,62 @@ sequenceDiagram
     App->>Auth: 必要时先消费 quota
     App-->>Client: business response
 ```
+
+## 在线 AI：图像增强与 OCR（结果版本 1.0）
+
+Open SDK 在线 AI 使用当前连接已经验证的 `online_api_key`，不使用成者云用户 Bearer。
+服务端按 App 已启用能力与 Key AI scope 的交集鉴权，并使用开放平台账号积分。
+本地 OCR 的等级、语言和导出协议保持不变；SDK Local 的旧 V1 增强与额度确认也保持不变。
+
+### 能力分类
+
+- 图像增强八项：`doc_crop_enhance`、`remove_handwriting`、`doc_repair`、`remove_moire`、
+  `hd_enhance`、`remove_watermark`、`document_denoise`（文档去污）、`exam_enhance`（试卷增强）。
+  继续通过 `image.enhance` 和 capture 的增强 pipeline 调用。
+- 在线通用识别：`text_extract`、`handwriting_recognition`、`picture_translation`、
+  `formula_recognition`、`question_recognition`；文档分析 `document_parse` 继续由在线 OCR 命令支持。
+- 证件与票据十项：`id_card_recognition`、
+  `social_security_card_recognition`、`hk_macau_travel_permit_recognition`、
+  `degree_certificate_recognition`、`vehicle_license_recognition`、`driver_license_recognition`、
+  `medical_report_recognition`、`pharmaceutical_inspection_report_recognition`、
+  `overseas_receipt_recognition`、`vat_invoice_recognition`。其中医疗报告使用全文与文字块，
+  其余返回结构化字段；不把文字块当作服务端已解析的字段。
+- 证件照生成及尚未开放的客户端能力不属于本次 SDK 白名单。图片翻译属于 OCR，并可返回翻译图。
+
+`image.enhance_capabilities` 合并本地能力与八项在线能力；在线 `available` 以当前 Key 的云端目录为准，
+不能仅因存在 API Key 就声称已开通。原别名 `document_rectify_enhance`、`remove_background_texture`
+分别规范化为 `doc_crop_enhance`、`doc_repair`。
+
+### 在线 OCR 命令
+
+| 方法 | 参数 | 结果 |
+| --- | --- | --- |
+| `ocr.online_capabilities` | 无 | `capabilities[]`、`result_schema_versions[]`；只返回 SDK 支持且云端授权的 OCR |
+| `ocr.online_recognize` | 单图 `input_upload_id` 或 `input_path`，`capability`（默认 `text_extract`），`options` 对象，可选 `client_request_id` | `accepted`、`task_id`、`task` |
+| `ocr.online_get` | `task_id` | `task_id`、`task` |
+| `ocr.online_cancel` | `task_id` | `cancelled`、`cancellation_scope: "local"`、`warning`、`task` |
+
+`task` 包含 `task_id/client_request_id/capability/status/phase/progress/cloud_status/cloud_request_id`、
+`result_schema_version/result`、`point_cost/point_status`、`output_path/assets`、`message/error/cancel_requested`。
+SDK `status` 为 `queued/running/completed/failed/cancelled`；`cloud_status` 保留云端状态。
+`result` 是版本 1.0 的标准业务 payload，不是供应商原始 JSON。
+
+即使云端同步完成，`online_recognize` 也返回同一种任务结构。
+`SUCCESS + RESERVED` 表示业务结果成功而积分结算尚在处理中，不应重提任务。
+任务查询、取消及本地制品下载受创建连接约束；连接关闭、销毁授权或换 Key 会撤销该连接的在线任务/制品索引。
+
+### 幂等、计费和取消
+
+- SDK 请求云端前先检查结果版本 1.0 与有效能力。没有新版 Open AI Provider 或服务契约时不回退 V1。
+- 显式 `client_request_id` 用于同一业务提交的重试，参数及输入不变才能重放；省略时 SDK 生成唯一 ID。
+  图像 pipeline 每个父任务仅生成一次随机 namespace，各步骤和页面派生稳定子 ID，不依赖重启后会复用的本地序号。
+- Open AI 自行预扣、确认或释放积分；Open 图像、capture、OCR 不再额外调用旧 `sdk/auth/consume`。
+- 当前 Open AI 没有远端取消接口。`online_cancel` 停止本地等待、传输和结果发布，
+  **不能保证云端任务取消，也不承诺退款**；已提交的任务仍可能完成并消费积分。
+- “已取消”快照不等于实际网络/写盘已经退出；`storage.cleanup_temp` 在实际任务尚活跃时返回 `StorageBusy`。
+- 返回 Web 的资产 URL 只指向本地授权下载；云对象 ID 不通过 JavaScript Number 往返。
+
+Demo 的「在线 AI」栏目按在线通用识别、证件与票据、图像处理展示单图、单能力调用，
+无需手工配置图像增强工作流。原有 OCR 页的本地/在线切换仅决定文字提取走
+`ocr.extract_text` 还是 `ocr.online_recognize`。
+默认仍为本地，不自动上传、不自动降级；`ocr.recognize/get/cancel` 的本地导出流程不受影响。

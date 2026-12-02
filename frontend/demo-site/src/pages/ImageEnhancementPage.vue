@@ -46,6 +46,7 @@
               {{ running ? t('pages.imageEnhancement.running') : t('pages.imageEnhancement.runWorkflow') }}
             </button>
           </div>
+          <p class="rounded-xl border border-amber-100 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">{{ t('pages.ocrRecognition.onlineChargeNotice') }}</p>
           <p v-if="lastError" class="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-600">{{ lastError }}</p>
         </div>
       </div>
@@ -78,7 +79,10 @@
           </div>
 
           <div>
-            <p class="option-heading">{{ t('pages.imageEnhancement.capabilityLibrary') }}</p>
+            <div class="mb-3 flex items-center justify-between gap-2">
+              <p class="option-heading mb-0">{{ t('pages.imageEnhancement.capabilityLibrary') }}</p>
+              <button type="button" class="secondary-button" @click="refreshCapabilities">{{ t('actions.refresh') }}</button>
+            </div>
             <div class="grid gap-2 sm:grid-cols-2">
               <article
                 v-for="capability in capabilities"
@@ -205,7 +209,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import JsonPanel from '../components/blocks/JsonPanel.vue';
@@ -341,6 +345,12 @@ function stepTitle(type: string): string {
 onMounted(() => {
   void refreshCapabilities();
   void refreshWorkflows();
+});
+
+watch(() => authSessionState.sessionToken, () => {
+  clearOutputPreviews();
+  providers.value = [];
+  void refreshCapabilities();
 });
 
 onBeforeUnmount(() => {

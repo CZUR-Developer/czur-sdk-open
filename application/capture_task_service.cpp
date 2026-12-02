@@ -4,6 +4,7 @@
 #include "capture_task_service.h"
 
 #include "image_enhance_quota.h"
+#include "online_ai_image_step.h"
 
 #include <algorithm>
 #include <chrono>
@@ -190,6 +191,8 @@ CaptureTaskStartResult CaptureTaskService::ReserveTask(const CaptureTaskStartReq
 
     const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
     const std::string task_id = NextTaskId();
+    CaptureTaskStartRequest reserved_request = request;
+    if (providers_.online_ai_provider) reserved_request.online_request_prefix = NewOnlineAiClientRequestId();
     CaptureTaskSnapshot task;
     task.task_id = task_id;
     task.connection_id = request.connection_id;
@@ -222,7 +225,7 @@ CaptureTaskStartResult CaptureTaskService::ReserveTask(const CaptureTaskStartReq
         capture_cooldown_until_[request.device_id] = now + std::chrono::milliseconds(kCaptureCooldownMs);
         capture_cooldown_owners_[request.device_id] = task_id;
         tasks_[task_id] = task;
-        requests_[task_id] = request;
+        requests_[task_id] = reserved_request;
     }
     result.accepted = true;
     result.task = task;
@@ -919,6 +922,12 @@ CapturePipelineResult CaptureTaskService::RunProcessingPipeline(const std::strin
         if (it->path.empty() || (it->kind != "final" && it->kind.find("final_") != 0)) {
             continue;
         }
+        // A final thumbnail is an auxiliary preview, never a chargeable page.
+        // Keep the legacy Local path unchanged while selecting Open AI inputs.
+        if (providers_.online_ai_provider &&
+            (it->kind == "final_thumbnail" || it->kind.find("final_thumbnail_") == 0)) {
+            continue;
+        }
         SdkImageEnhancePage page;
         page.source_index = static_cast<int>(pages.size() + 1);
         page.output_index = page.source_index;
@@ -955,8 +964,13 @@ CapturePipelineResult CaptureTaskService::RunProcessingPipeline(const std::strin
         step_request.output_dir = CaptureEnhanceStepDir(task_id, step_index);
         step_request.online_api_key = request.online_api_key;
         step_request.online_base_url = request.online_base_url;
+        step_request.online_request_prefix = request.online_request_prefix;
+        step_request.online_region = request.online_region;
         EnsureDirectoryRecursive(step_request.output_dir);
-        const SdkImageEnhanceStepResult step_result = providers_.image_enhance_provider->RunStep(step_request);
+        const SdkImageEnhanceStepResult step_result = providers_.online_ai_provider && IsOnlineAiImageCapability(step.type)
+            ? ExecuteOnlineAiImageStep(providers_, step_request, step_index,
+                                       [this, &task_id]() { return IsCancelRequested(task_id); })
+            : providers_.image_enhance_provider->RunStep(step_request);
         if (IsCancelRequested(task_id)) {
             final_result.code = ToCode(SdkStatusCode::Ok);
             final_result.message = "cancelled";

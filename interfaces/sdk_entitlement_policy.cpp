@@ -62,6 +62,12 @@ void PushAlwaysSupportedCapabilities(std::vector<std::string>* capabilities) {
     capabilities->push_back("image.enhance_workflow_get");
     capabilities->push_back("image.enhance_workflow_save");
     capabilities->push_back("image.enhance_workflow_delete");
+    // These methods have an additional online-Key/App-scope gate at their
+    // command boundary, independent from the local OCR product tier.
+    capabilities->push_back("ocr.online_capabilities");
+    capabilities->push_back("ocr.online_recognize");
+    capabilities->push_back("ocr.online_get");
+    capabilities->push_back("ocr.online_cancel");
     capabilities->push_back("file.convert");
     capabilities->push_back("recognition.barcode_detect");
     capabilities->push_back("sane.status");

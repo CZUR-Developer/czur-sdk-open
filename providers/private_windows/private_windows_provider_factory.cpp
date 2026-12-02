@@ -40,6 +40,7 @@ struct PrivateProvidersCApi {
     PrivateProviderJsonFn ocr_get = NULL;
     PrivateProviderJsonFn ocr_cancel = NULL;
     PrivateProviderJsonFn ocr_extract_text = NULL;
+    PrivateProviderJsonFn online_ai = NULL;
     PrivateProviderJsonFn storage_cleanup_temp = NULL;
     PrivateProviderJsonFn twain_status = NULL;
     PrivateProviderJsonFn twain_list = NULL;
@@ -86,6 +87,8 @@ PrivateProvidersCApi& GetPrivateProvidersCApi() {
         ::GetProcAddress(api.module, "czur_sdk_private_ocr_cancel_json"));
     api.ocr_extract_text = reinterpret_cast<PrivateProviderJsonFn>(
         ::GetProcAddress(api.module, "czur_sdk_private_ocr_extract_text_json"));
+    api.online_ai = reinterpret_cast<PrivateProviderJsonFn>(
+        ::GetProcAddress(api.module, "czur_sdk_private_online_ai_json"));
     api.storage_cleanup_temp = reinterpret_cast<PrivateProviderJsonFn>(
         ::GetProcAddress(api.module, "czur_sdk_private_storage_cleanup_temp_json"));
     api.twain_status = reinterpret_cast<PrivateProviderJsonFn>(
@@ -708,6 +711,101 @@ public:
     }
 };
 
+class WindowsPrivateOnlineAiProvider : public ISdkOnlineAiProvider {
+public:
+    std::string ProviderName() const override { return "czur-private-windows-open-ai-provider"; }
+
+    SdkOnlineAiCapabilitiesResult ListCapabilities(const SdkOnlineAiCredentials& credentials) override {
+        SdkOnlineAiCapabilitiesResult result;
+        Json response;
+        std::string error;
+        if (!Call(Json{{"action", "capabilities"}, {"credentials", CredentialsJson(credentials)}}, &response, &error)) {
+            result.code = ToCode(SdkStatusCode::ProviderNotReady);
+            result.message = error;
+            return result;
+        }
+        result.code = IntField(response, "code");
+        result.message = StringField(response, "message");
+        result.capabilities_json = response.value("capabilities", Json::array()).dump();
+        result.result_schema_versions_json = response.value("result_schema_versions", Json::array()).dump();
+        return result;
+    }
+
+    SdkOnlineAiTaskSnapshot Submit(const SdkOnlineAiRequest& request) override {
+        return TaskCall(Json{{"action", "submit"}, {"credentials", CredentialsJson(request.credentials)},
+            {"client_request_id", request.client_request_id}, {"capability", request.capability},
+            {"input_path", request.input_path}, {"output_dir", request.output_dir},
+            {"options_json", request.options_json}});
+    }
+
+    SdkOnlineAiTaskSnapshot Get(const std::string& task_id) override {
+        return TaskCall(Json{{"action", "get"}, {"task_id", task_id}});
+    }
+
+    SdkOnlineAiTaskSnapshot Cancel(const std::string& task_id) override {
+        return TaskCall(Json{{"action", "cancel"}, {"task_id", task_id}});
+    }
+
+    bool WaitForQuiescence(const std::string& task_id, int timeout_ms) override {
+        Json response;
+        std::string error;
+        return Call(Json{{"action", "wait"}, {"task_id", task_id}, {"timeout_ms", timeout_ms}}, &response, &error) &&
+            IntField(response, "code", ToCode(SdkStatusCode::ProviderCallFailed)) == 0 &&
+            BoolField(response, "quiescent");
+    }
+
+    std::size_t ActiveTaskCount() const override {
+        Json response;
+        std::string error;
+        if (!Call(Json{{"action", "active"}}, &response, &error) || IntField(response, "code") != 0)
+            return 1; // Fail closed at the storage deletion boundary.
+        return static_cast<std::size_t>(Int64Field(response, "active_task_count", 1));
+    }
+
+private:
+    static Json CredentialsJson(const SdkOnlineAiCredentials& value) {
+        return Json{{"api_key", value.api_key}, {"base_url", value.base_url}, {"region", value.region}};
+    }
+
+    static bool Call(const Json& request, Json* response, std::string* error) {
+        return InvokePrivateProviderCApi(GetPrivateProvidersCApi().online_ai, request, response, error);
+    }
+
+    static SdkOnlineAiTaskSnapshot TaskCall(const Json& request) {
+        SdkOnlineAiTaskSnapshot task;
+        Json response;
+        std::string error;
+        if (!Call(request, &response, &error)) {
+            task.code = ToCode(SdkStatusCode::ProviderNotReady);
+            task.message = error;
+            task.status = "failed";
+            return task;
+        }
+        task.code = IntField(response, "code");
+        task.message = StringField(response, "message");
+        task.task_id = StringField(response, "task_id");
+        task.client_request_id = StringField(response, "client_request_id");
+        task.capability = StringField(response, "capability");
+        task.status = StringField(response, "status", task.status);
+        task.phase = StringField(response, "phase");
+        task.progress = IntField(response, "progress");
+        task.cloud_status = StringField(response, "cloud_status");
+        task.cloud_request_id = StringField(response, "cloud_request_id");
+        task.result_schema_version = StringField(response, "result_schema_version");
+        task.result_json = response.value("result", Json::object()).dump();
+        task.point_cost = Int64Field(response, "point_cost");
+        task.point_status = StringField(response, "point_status");
+        task.output_path = StringField(response, "output_path");
+        task.cancel_requested = BoolField(response, "cancel_requested");
+        const Json assets = response.value("assets", Json::array());
+        if (assets.is_array()) {
+            for (Json::const_iterator it = assets.begin(); it != assets.end(); ++it)
+                if (it->is_object()) task.assets.push_back(TwainAssetFromJson(*it));
+        }
+        return task;
+    }
+};
+
 class WindowsPrivateStorageProvider : public ISdkStorageProvider {
 public:
     std::string ProviderName() const override { return "czur-private-storage-provider"; }
@@ -1285,6 +1383,8 @@ ProviderBundle CreateProviderBundle() {
     bundle.device_provider = std::make_shared<WindowsPrivateDeviceProvider>();
     bundle.image_enhance_provider = std::make_shared<WindowsPrivateImageEnhanceProvider>();
     bundle.ocr_provider = std::make_shared<WindowsPrivateOcrProvider>();
+    if (GetPrivateProvidersCApi().online_ai != NULL)
+        bundle.online_ai_provider = std::make_shared<WindowsPrivateOnlineAiProvider>();
     bundle.storage_provider = std::make_shared<WindowsPrivateStorageProvider>();
     bundle.twain_provider = std::make_shared<WindowsPrivateTwainProvider>();
 #endif

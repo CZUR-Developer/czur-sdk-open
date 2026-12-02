@@ -150,6 +150,9 @@ private:
     Json HandleOcrGet(const std::string& connection_id, const Request& request);
     Json HandleOcrCancel(const std::string& connection_id, const Request& request);
     Json HandleOcrExtractText(const std::string& connection_id, const Request& request);
+    Json HandleOnlineOcr(const std::string& connection_id, const Request& request);
+    void CancelOnlineOcrTasks(const std::string& connection_id);
+    void FinalizeOnlineAiAssets(const std::string& connection_id, SdkOnlineAiTaskSnapshot* task);
     Json HandleBarcodeDetect(const std::string& connection_id, const Request& request);
     Json HandleFileConvert(const std::string& connection_id, const Request& request);
     Json HandleSaneStatus(const std::string& connection_id, const Request& request);
@@ -290,6 +293,8 @@ private:
     VideoStreamClosedSink video_stream_closed_sink_;
     std::vector<MethodDescriptor> methods_;
     std::atomic<uint64_t> next_image_task_seq_;
+    mutable std::mutex online_ai_tasks_mu_;
+    std::map<std::string, std::string> online_ai_task_connections_;
     mutable std::mutex image_assets_mu_;
     std::map<std::string, std::string> image_asset_connection_by_task_;
     std::map<std::string, std::map<std::string, SdkCaptureAsset> > image_assets_by_task_;
@@ -298,6 +303,8 @@ private:
     std::map<std::string, SdkImageEnhancePipeline> sane_pipelines_by_task_;
     std::map<std::string, std::string> sane_online_api_keys_by_task_;
     std::map<std::string, std::string> sane_online_base_urls_by_task_;
+    std::map<std::string, std::string> sane_online_request_prefixes_by_task_;
+    std::map<std::string, std::string> sane_online_regions_by_task_;
     mutable std::mutex sane_watch_connections_mu_;
     std::set<std::string> sane_watch_connections_;
     mutable std::mutex twain_tasks_mu_;

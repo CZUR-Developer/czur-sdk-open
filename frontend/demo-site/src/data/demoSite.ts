@@ -23,6 +23,7 @@ export const navigationItems: NavigationItem[] = [
   { key: 'image-processing', labelKey: 'nav.imageProcessing', to: '/image-processing' },
   { key: 'image-enhancement', labelKey: 'nav.imageEnhancement', to: '/image-enhancement' },
   { key: 'ocr-recognition', labelKey: 'nav.ocrRecognition', to: '/ocr-recognition' },
+  { key: 'online-ai', labelKey: 'nav.onlineAi', to: '/online-ai' },
   { key: 'file-conversion', labelKey: 'nav.fileConversion', to: '/file-conversion' },
   { key: 'sane-scanning', labelKey: 'nav.saneScanning', to: '/sane-scanning' },
   { key: 'twain-scanning', labelKey: 'nav.twainScanning', to: '/twain-scanning' },
