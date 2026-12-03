@@ -780,6 +780,7 @@ SdkCurvedBookOptions ParseCurvedBookOptions(const Json& obj, const SdkCurvedBook
                                                  options.crop_center.enabled,
                                                  options.crop_center.margin);
     options.auto_complete = GetOptionalBoolAnyField(obj, {"auto_complete", "autoComplete"}, options.auto_complete);
+    options.auto_deskew = GetOptionalBoolAnyField(obj, {"auto_deskew", "autoDeskew"}, options.auto_deskew);
     if (options.finger_type != "without_sleeve") {
         options.finger_type = "with_sleeve";
     }

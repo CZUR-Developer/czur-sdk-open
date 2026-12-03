@@ -430,6 +430,7 @@ struct SdkCurvedBookOptions {
     SdkCropBorderOptions crop_border;
     SdkCropCenterOptions crop_center;
     bool auto_complete = false;
+    bool auto_deskew = true;
 };
 
 struct SdkImageProcessRequest {

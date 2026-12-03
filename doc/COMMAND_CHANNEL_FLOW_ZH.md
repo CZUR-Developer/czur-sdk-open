@@ -316,6 +316,7 @@ wss://127.0.0.1:18090
 - `curved_book.smart_paging`：是否左右分页；关闭时输出整张展平图。
 - `curved_book.crop_border.enabled/width/height`：裁边开关与裁边参数。
 - `curved_book.auto_complete`：页面自动补全。
+- `curved_book.auto_deskew`：展平分页后逐页校正文字行倾斜。默认 `true`，开启 `smart_paging` 时生效。
 
 独立 `image.process` 的曲面书籍处理只使用基于边缘的展平。激光线展平仅在采集流中对支持激光线的设备生效，因为它依赖设备激光标定数据，以及和原图同时采集得到的激光图。
 

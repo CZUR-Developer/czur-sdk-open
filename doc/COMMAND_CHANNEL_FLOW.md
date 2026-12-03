@@ -316,6 +316,7 @@ Curved-book mode supports:
 - `curved_book.smart_paging`: split into left/right pages; disabled means output one flattened image.
 - `curved_book.crop_border.enabled/width/height`: crop-border switch and margins.
 - `curved_book.auto_complete`: automatic page completion.
+- `curved_book.auto_deskew`: corrects text-line skew on each page after flattening and splitting. Defaults to `true` and applies when `smart_paging` is enabled.
 
 Standalone `image.process` curved-book processing uses edge-based flattening only. Laser-line flattening is only available in the capture flow for supported devices, because it requires device laser calibration data and the laser image captured together with the original image.
 
