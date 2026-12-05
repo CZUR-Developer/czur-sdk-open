@@ -1,8 +1,8 @@
 export const onlineAiMessages = {
   en: {
-    title: 'Online AI',
+    title: 'Cloud Capabilities',
     subtitle: 'Pick a capability and an image to run a single online task. No workflow setup required.',
-    categories: 'Online AI categories',
+    categories: 'Cloud capability categories',
     tabs: { general: 'General recognition', documents: 'IDs & receipts', images: 'Image processing' },
     capability: 'Capability', input: 'Input image', chooseImage: 'Choose image',
     original: 'Source image', result: 'Result', waiting: 'Results appear here after the task completes.',
@@ -30,9 +30,9 @@ export const onlineAiMessages = {
     },
   },
   'zh-CN': {
-    title: '在线 AI',
+    title: '云端能力',
     subtitle: '选择一项能力和一张图片，即可在线处理，无需配置工作流。',
-    categories: '在线 AI 分类',
+    categories: '云端能力分类',
     tabs: { general: '在线通用识别', documents: '证件与票据', images: '图像处理' },
     capability: '能力', input: '输入图片', chooseImage: '选择图片',
     original: '原图', result: '处理结果', waiting: '任务完成后，结果将在此显示。',

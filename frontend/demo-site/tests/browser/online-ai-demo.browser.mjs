@@ -136,8 +136,15 @@ try {
   });
 
   await page.goto(origin + '/quick-start');
-  await page.getByRole('link', { name: 'Online AI', exact: true }).click();
+  await page.getByRole('link', { name: 'Cloud Capabilities', exact: true }).click();
   await page.waitForURL('**/online-ai');
+  await page.getByRole('heading', { name: 'Cloud Capabilities', level: 1, exact: true }).waitFor();
+  await page.getByRole('tablist', { name: 'Cloud capability categories' }).waitFor();
+  await page.getByRole('button', { name: '中文', exact: true }).click();
+  await page.getByRole('link', { name: '云端能力', exact: true }).waitFor();
+  await page.getByRole('heading', { name: '云端能力', level: 1, exact: true }).waitFor();
+  await page.getByRole('tablist', { name: '云端能力分类' }).waitFor();
+  await page.getByRole('button', { name: 'EN', exact: true }).click();
   await page.evaluate(async () => { (await import('/src/services/auth-session.ts')).initializeAuthSession(); });
   const png = await page.evaluate(() => {
     const canvas = document.createElement('canvas'); canvas.width = 600; canvas.height = 360;
@@ -257,7 +264,7 @@ try {
   await page.getByText('doc_crop_enhance', { exact: true }).waitFor();
   assert.doesNotMatch(await page.locator('main').innerText(), /remove_moire/);
   assert.deepEqual(pageErrors, []);
-  console.log(JSON.stringify({ checks: ['sidebar-route', '4-10-5-tabs', 'legacy-catalog-filter', 'authorization', 'single-pending-task',
+  console.log(JSON.stringify({ checks: ['sidebar-route-and-localized-title', '4-10-5-tabs', 'legacy-catalog-filter', 'authorization', 'single-pending-task',
     'formula-coordinates-and-selection', 'id-field-value', 'vat-field-value', 'literal-field-text',
     'real-asset-image-and-json', 'no-workflow-commands', 'shared-image-upload', 'mobile-layout', 'storage-route-error',
     'retired-image-capabilities', 'legacy-image-enhancement-library', 'legacy-auth-catalog'],

@@ -691,7 +691,7 @@ SDK `status` 为 `queued/running/completed/failed/cancelled`；`cloud_status` �
 - “已取消”快照不等于实际网络/写盘已经退出；`storage.cleanup_temp` 在实际任务尚活跃时返回 `StorageBusy`。
 - 返回 Web 的资产 URL 只指向本地授权下载；云对象 ID 不通过 JavaScript Number 往返。
 
-Demo 的「在线 AI」栏目按在线通用识别、证件与票据、图像处理展示单图、单能力调用，
+Demo 的「云端能力」栏目按在线通用识别、证件与票据、图像处理展示单图、单能力调用，
 无需手工配置图像增强工作流。原有 OCR 页的本地/在线切换仅决定文字提取走
 `ocr.extract_text` 还是 `ocr.online_recognize`。
 默认仍为本地，不自动上传、不自动降级；`ocr.recognize/get/cancel` 的本地导出流程不受影响。
