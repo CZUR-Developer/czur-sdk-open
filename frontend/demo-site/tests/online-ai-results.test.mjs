@@ -44,16 +44,6 @@ test('formula table references and malformed geometry do not invent coordinates'
   ]);
 });
 
-test('image translation keeps source and translation together and shows real word regions only as fallback', () => {
-  const result = onlineAiCoordinateResult({ paragraphs: [
-    { sourceText: 'Sample', translatedText: '样本', region, words: [{ text: 'Sample', region }] },
-    { sourceText: 'Fine print', translatedText: '细则', words: [{ text: 'Fine', region }, { text: 'print' }] },
-  ] });
-  assert.deepEqual(result.blocks.map((block) => [block.text, block.translatedText, block.rect]), [
-    ['Sample', '样本', rect], ['Fine print', '细则', null], ['Fine', '', rect],
-  ]);
-});
-
 test('document results handle both ID card named fields and receipt field arrays as literal values', () => {
   assert.deepEqual(onlineAiDocumentFields({
     documentType: 'ID_CARD', side: 'FRONT',

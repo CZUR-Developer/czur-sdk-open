@@ -39,7 +39,6 @@
               <span class="font-mono text-xs text-slate-500">{{ index + 1 }}.</span>
               <span class="min-w-0 space-y-1">
                 <span class="block whitespace-pre-wrap break-words">{{ block.text }}</span>
-                <span v-if="block.translatedText" class="block whitespace-pre-wrap break-words text-slate-700">{{ block.translatedText }}</span>
                 <span class="block font-mono text-xs text-slate-500">{{ block.rect ? formatRegion(block.rect) : t('pages.ocrRecognition.noCoordinates') }}</span>
               </span>
             </button>

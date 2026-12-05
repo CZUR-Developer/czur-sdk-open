@@ -279,7 +279,10 @@ const pipeline = ref<EditablePipeline>({
 });
 
 const capabilities = computed(() =>
-  providers.value.flatMap((provider) => provider.capabilities ?? []).sort((a, b) => (a.order_hint ?? 0) - (b.order_hint ?? 0)),
+  providers.value
+    .flatMap((provider) => provider.capabilities ?? [])
+    .filter((capability) => capability.runtime !== 'online' || capability.type !== 'remove_moire')
+    .sort((a, b) => (a.order_hint ?? 0) - (b.order_hint ?? 0)),
 );
 const capabilityByType = computed(() => new Map(capabilities.value.map((capability) => [capability.type, capability])));
 const selectedSummary = computed(() => {

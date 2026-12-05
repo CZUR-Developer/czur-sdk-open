@@ -37,14 +37,6 @@
         <button type="button" class="primary-button min-w-32 justify-center" data-testid="online-ai-run" :disabled="!canStart" @click="startRun">
           {{ t(current?.unknown && group !== 'images' ? 'pages.onlineAi.retry' : current?.task || current?.unknown ? 'pages.onlineAi.runAgain' : 'pages.onlineAi.run') }}
         </button>
-        <label v-if="capability === 'picture_translation'" class="field-label">
-          {{ t('pages.onlineAi.targetLanguage') }}
-          <select v-model="targetLanguage" class="field-input">
-            <option v-for="language in ['zh', 'cht', 'en', 'fra', 'spa', 'ara', 'ru', 'pt', 'de', 'jp', 'kor']" :key="language" :value="language">
-              {{ t(`pages.onlineAi.languages.${language}`) }}
-            </option>
-          </select>
-        </label>
         <div class="space-y-1 text-xs text-slate-600 sm:col-span-2 xl:col-span-3">
           <p>{{ t('pages.onlineAi.uploadNotice') }}</p>
           <p v-if="!authSessionState.sessionToken">
@@ -127,7 +119,6 @@ type Availability = { available: boolean; reason?: string; pointCost?: number; m
 const tabs = Object.keys(ONLINE_AI_GROUPS) as Group[];
 const group = ref<Group>('general');
 const selected = reactive<Record<Group, string>>({ general: ONLINE_AI_GROUPS.general[0], documents: ONLINE_AI_GROUPS.documents[0], images: ONLINE_AI_GROUPS.images[0] });
-const targetLanguage = ref('zh');
 const file = ref<File>();
 const sourceUrl = ref('');
 const size = reactive({ width: 0, height: 0 });
@@ -149,13 +140,12 @@ let assetController: AbortController | undefined;
 let uploadController: AbortController | undefined;
 
 const capability = computed(() => selected[group.value]);
-const viewKey = computed(() => capability.value === 'picture_translation' ? `picture_translation:${targetLanguage.value}` : capability.value);
 const availability = computed(() => catalog.value.get(capability.value));
 const active = computed(() => runs[activeKey.value]);
-const current = computed(() => runs[viewKey.value]);
+const current = computed(() => runs[capability.value]);
 const locked = computed(() => busy.value || Boolean(active.value && !isOnlineTaskTerminal(active.value.task)));
 const canStart = computed(() => Boolean(file.value && authSessionState.sessionToken && availability.value?.available &&
-  !loadingCatalog.value && !busy.value && (!locked.value || (active.value?.unknown && activeKey.value === viewKey.value && group.value !== 'images'))));
+  !loadingCatalog.value && !busy.value && (!locked.value || (active.value?.unknown && activeKey.value === capability.value && group.value !== 'images'))));
 const completed = computed(() => current.value?.task?.status === 'completed' ? current.value.taskId : '');
 const payload = computed(() => record(current.value?.task?.result));
 const resultImage = computed(() => assets.value.find(asset => asset.contentType.startsWith('image/')));
@@ -261,17 +251,15 @@ function schedulePoll(): void {
 async function startRun(): Promise<void> {
   const image = file.value;
   if (!image || !canStart.value) return;
-  const key = viewKey.value;
   const code = capability.value;
-  const selectedLanguage = targetLanguage.value;
   const epoch = scope;
   const session = authSessionState.sessionToken;
-  const previous = runs[key];
-  runs[key] = previous?.unknown && !ONLINE_AI_GROUPS.images.includes(code) ? previous : {
+  const previous = runs[code];
+  runs[code] = previous?.unknown && !ONLINE_AI_GROUPS.images.includes(code) ? previous : {
     capability: code, taskId: '', requestId: globalThis.crypto?.randomUUID?.() ?? createRequestId('online-ai'),
   };
-  const run = runs[key];
-  activeKey.value = key;
+  const run = runs[code];
+  activeKey.value = code;
   busy.value = true;
   run.error = '';
   let sent = false;
@@ -281,7 +269,7 @@ async function startRun(): Promise<void> {
     const uploaded = uploadId || await upload(image, session);
     if (epoch !== scope) return;
     uploadId = uploaded;
-    const request = buildOnlineAiCommand(code, uploaded, run.requestId, selectedLanguage);
+    const request = buildOnlineAiCommand(code, uploaded, run.requestId);
     sent = true;
     const response = await sendBoundCommand(request.method, { params: request.params });
     if (epoch !== scope) return;

@@ -645,8 +645,8 @@ Open SDK 在线 AI 使用当前连接已经验证的 `online_api_key`，不使�
 
 ### 能力分类
 
-- 图像增强八项：`doc_crop_enhance`、`remove_handwriting`、`doc_repair`、`remove_moire`、
-  `hd_enhance`、`remove_watermark`、`document_denoise`（文档去污）、`exam_enhance`（试卷增强）。
+- 对外文档列出五项在线图像增强能力：`doc_crop_enhance`、`remove_handwriting`、`doc_repair`、
+  `document_denoise`（文档去污）、`exam_enhance`（试卷增强）。
   继续通过 `image.enhance` 和 capture 的增强 pipeline 调用。
 - 在线通用识别：`text_extract`、`handwriting_recognition`、`picture_translation`、
   `formula_recognition`、`question_recognition`；文档分析 `document_parse` 继续由在线 OCR 命令支持。
@@ -658,7 +658,7 @@ Open SDK 在线 AI 使用当前连接已经验证的 `online_api_key`，不使�
   其余返回结构化字段；不把文字块当作服务端已解析的字段。
 - 证件照生成及尚未开放的客户端能力不属于本次 SDK 白名单。图片翻译属于 OCR，并可返回翻译图。
 
-`image.enhance_capabilities` 合并本地能力与八项在线能力；在线 `available` 以当前 Key 的云端目录为准，
+`image.enhance_capabilities` 合并本地能力与在线能力；在线 `available` 以当前 Key 的云端目录为准，
 不能仅因存在 API Key 就声称已开通。原别名 `document_rectify_enhance`、`remove_background_texture`
 分别规范化为 `doc_crop_enhance`、`doc_repair`。
 

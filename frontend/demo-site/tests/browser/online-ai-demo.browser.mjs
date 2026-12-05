@@ -30,14 +30,18 @@ try {
   const tasks = new Map();
   const prefixes = ['ocr.online_recognize', 'image.enhance'];
   const submissions = () => requests.filter(({ method }) => prefixes.includes(method));
-  const authContext = { is_valid: true, license_mode: 'online_api_key', account_type: 'vip' };
-  const catalogOcr = [...ONLINE_AI_GROUPS.general, ...ONLINE_AI_GROUPS.documents].map(capability => ({
+  const authContext = {
+    is_valid: true, license_mode: 'online_api_key', account_type: 'vip',
+    capabilities: ['doc_crop_enhance', 'remove_moire'],
+  };
+  const catalogOcr = ['picture_translation', ...ONLINE_AI_GROUPS.general, ...ONLINE_AI_GROUPS.documents].map(capability => ({
     capability, resultKind: 'STRUCTURED', pointCost: 1, maxInputBytes: 8388608,
   }));
-  const catalogImages = ONLINE_AI_GROUPS.images.map(type => ({
+  const catalogImages = ['remove_moire', ...ONLINE_AI_GROUPS.images].map(type => ({
     type, available: type !== 'exam_enhance', runtime: 'online',
     unavailable_reason: type === 'exam_enhance' ? 'Fixture Key does not grant this capability.' : '',
   }));
+  catalogImages.push({ type: 'rotate', title: 'Fixture local rotation', runtime: 'local', available: true });
   const region = (left, top, width, height) => ({ left, top, width, height });
   const structured = {
     formula_recognition: { formulas: [
@@ -125,7 +129,8 @@ try {
           } };
         }
       }
-      if (method.includes('workflow')) { code = 9999; messageText = 'Workflow commands are not allowed in this smoke test'; }
+      if (method === 'image.enhance_workflow_list') data = { workflows: [] };
+      else if (method.includes('workflow')) { code = 9999; messageText = 'Workflow mutations are not allowed in this smoke test'; }
       socket.send(JSON.stringify({ request_id: request.request_id, code, message: messageText, data, ts: Date.now() }));
     });
   });
@@ -155,7 +160,9 @@ try {
   const tab = name => page.getByRole('tab', { name, exact: true });
   const waitForRun = () => page.waitForFunction(() => !document.querySelector('[data-testid="online-ai-run"]')?.disabled);
 
-  assert.equal(await capability.locator('option').count(), 5);
+  assert.equal(await capability.locator('option').count(), 4);
+  assert.equal(await capability.locator('option[value="picture_translation"]').count(), 0);
+  assert.equal(await page.getByRole('tabpanel').getByRole('combobox').count(), 1);
   await capability.selectOption('formula_recognition');
   await waitForRun();
   await run.click();
@@ -165,7 +172,10 @@ try {
   assert.equal(await run.isDisabled(), true, 'a pending general recognition task must lock submissions across tabs');
   await run.dispatchEvent('click');
   await tab('Image processing').click();
-  assert.equal(await capability.locator('option').count(), 8);
+  assert.equal(await capability.locator('option').count(), 5);
+  assert.equal(await capability.locator('option[value="remove_watermark"]').count(), 0);
+  assert.equal(await capability.locator('option[value="hd_enhance"]').count(), 0);
+  assert.equal(await capability.locator('option[value="remove_moire"]').count(), 0);
   assert.equal(await run.isDisabled(), true, 'a pending general recognition task must also lock image tasks');
   await run.dispatchEvent('click');
   assert.equal(submissions().length, 1);
@@ -217,6 +227,8 @@ try {
   assert.deepEqual(imageRequest.params.source.input_upload_ids, ['fixture-upload']);
   assert.deepEqual(imageRequest.params.pipeline.steps.map(step => step.type), ['document_denoise']);
   assert.equal(submissions().length, 4);
+  assert.deepEqual(submissions().filter(({ method }) => method === 'ocr.online_recognize').map(({ params }) => params.capability),
+    ['formula_recognition', 'id_card_recognition', 'vat_invoice_recognition']);
   assert.equal(requests.some(request => request.method.includes('workflow')), false);
   assert.deepEqual(uploads, ['Bearer fixture-session'], 'all tabs reuse the same authenticated local upload');
   assert.deepEqual(assetFetches, ['Bearer fixture-session']);
@@ -234,10 +246,21 @@ try {
   await page.getByRole('alert').filter({ hasText: '未找到可用存储路由规则' }).waitFor();
   assert.equal(await result.count(), 0, 'a failed step must not display another capability’s image');
   assert.equal(uploads.length, 1);
+  await page.goto(origin + '/image-enhancement');
+  await page.evaluate(async () => { (await import('/src/services/auth-session.ts')).initializeAuthSession(); });
+  const library = page.locator('.capability-button');
+  await library.filter({ hasText: 'Fixture local rotation' }).waitFor();
+  await library.filter({ hasText: 'doc_crop_enhance' }).waitFor();
+  assert.equal(await library.filter({ hasText: 'remove_moire' }).count(), 0);
+  await page.goto(origin + '/connection-auth');
+  await page.evaluate(async () => { (await import('/src/services/auth-session.ts')).initializeAuthSession(); });
+  await page.getByText('doc_crop_enhance', { exact: true }).waitFor();
+  assert.doesNotMatch(await page.locator('main').innerText(), /remove_moire/);
   assert.deepEqual(pageErrors, []);
-  console.log(JSON.stringify({ checks: ['sidebar-route', '5-10-8-tabs', 'authorization', 'single-pending-task',
+  console.log(JSON.stringify({ checks: ['sidebar-route', '4-10-5-tabs', 'legacy-catalog-filter', 'authorization', 'single-pending-task',
     'formula-coordinates-and-selection', 'id-field-value', 'vat-field-value', 'literal-field-text',
-    'real-asset-image-and-json', 'no-workflow-commands', 'shared-image-upload', 'mobile-layout', 'storage-route-error'],
+    'real-asset-image-and-json', 'no-workflow-commands', 'shared-image-upload', 'mobile-layout', 'storage-route-error',
+    'retired-image-capabilities', 'legacy-image-enhancement-library', 'legacy-auth-catalog'],
   submissions: submissions().length, uploads: uploads.length, pageErrors, screenshots }, null, 2));
 } finally {
   await browser.close();

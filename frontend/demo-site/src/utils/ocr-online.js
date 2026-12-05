@@ -1,7 +1,7 @@
-// This is the SDK's supported set, not a claim that the current Key is allowed
-// to use every capability. The online capability response supplies that subset.
+// The Demo offers these capabilities. The Runtime catalog supplies the subset
+// authorized for the current API Key.
 export const ONLINE_OCR_CAPABILITIES = Object.freeze([
-  'text_extract', 'handwriting_recognition', 'picture_translation',
+  'text_extract', 'handwriting_recognition',
   'formula_recognition', 'question_recognition', 'document_parse',
   'id_card_recognition', 'social_security_card_recognition',
   'hk_macau_travel_permit_recognition', 'degree_certificate_recognition',
@@ -9,7 +9,6 @@ export const ONLINE_OCR_CAPABILITIES = Object.freeze([
 ]);
 
 export function defaultOnlineOcrOptions(capability) {
-  if (capability === 'picture_translation') return { sourceLanguage: 'auto', targetLanguage: 'zh' };
   if (capability === 'vehicle_license_recognition' || capability === 'driver_license_recognition') return { unified: true };
   if (capability === 'document_parse') return {
     analyzeCharts: false, mergeTables: false, relevelTitles: false,

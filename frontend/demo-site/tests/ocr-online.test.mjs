@@ -11,13 +11,14 @@ import {
   resolveOcrAssetUrl,
 } from '../src/utils/ocr-online.js';
 
-test('online OCR has exactly the approved 12 capabilities, with explicit input and idempotency', () => {
-  assert.equal(ONLINE_OCR_CAPABILITIES.length, 12);
+test('online OCR has exactly the 11 Demo capabilities, with explicit input and idempotency', () => {
+  assert.equal(ONLINE_OCR_CAPABILITIES.length, 11);
   assert.ok(!ONLINE_OCR_CAPABILITIES.includes('generate_id_photo'));
   assert.deepEqual(buildOnlineOcrParams('upload-1', 'text_extract', '{}', 'request-1'), {
     input_upload_id: 'upload-1', capability: 'text_extract', options: {}, client_request_id: 'request-1',
   });
   assert.throws(() => buildOnlineOcrParams('upload-1', 'generate_id_photo', '{}', 'request-1'));
+  assert.throws(() => buildOnlineOcrParams('upload-1', 'picture_translation', '{}', 'request-1'), /Invalid online OCR capability/);
   for (const options of ['[]', 'null', '{', '{"provider":"vendor"}']) {
     assert.throws(() => buildOnlineOcrParams('upload-1', 'text_extract', options, 'request-1'));
   }
@@ -77,7 +78,7 @@ test('a submitted nonterminal task cannot be submitted again, including after ch
 });
 
 test('equivalent option formatting and key order cannot bypass the running-task guard', () => {
-  assert.equal(onlineOcrOptionsIdentity('{ "targetLanguage": "zh", "sourceLanguage": "auto" }'), onlineOcrOptionsIdentity('{"sourceLanguage":"auto","targetLanguage":"zh"}'));
+  assert.equal(onlineOcrOptionsIdentity('{ "returnLineBoxes": true, "mergeTables": false }'), onlineOcrOptionsIdentity('{"mergeTables":false,"returnLineBoxes":true}'));
   assert.notEqual(onlineOcrOptionsIdentity('{"items":[1,2]}'), onlineOcrOptionsIdentity('{"items":[2,1]}'));
 });
 

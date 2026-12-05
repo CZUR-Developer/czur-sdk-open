@@ -24,35 +24,15 @@ export function onlineAiCoordinateResult(value, sourceSize) {
   const textBlocks = records(payload.blocks).map(contentBlock);
   const formulas = records(payload.formulas).map(contentBlock);
   const questions = records(payload.questions).map(contentBlock);
-  const paragraphs = records(payload.paragraphs);
   const sections = records(payload.sections);
-  const translations = paragraphs.flatMap((paragraph) => {
-    const original = text(paragraph.sourceText);
-    const translated = text(paragraph.translatedText);
-    const entry = { ...paragraph, text: original || translated, translatedText: original && translated !== original ? translated : '' };
-    // Prefer the paragraph rectangle over overlapping word rectangles. If the
-    // provider returned only word regions, keep the full translation as a
-    // text-only row and allow selecting those actual word regions separately.
-    if (normalizeOcrResult({ blocks: [entry] }).blocks[0]?.rect) return [entry];
-    return [entry, ...records(paragraph.words).map(contentBlock).filter((word) =>
-      normalizeOcrResult({ blocks: [word] }).blocks[0]?.rect)];
-  });
-  const primary = textBlocks.length ? textBlocks : translations.length ? translations : formulas.length ? formulas : questions;
+  const primary = textBlocks.length ? textBlocks : formulas.length ? formulas : questions;
   const hasPrimaryRegion = normalizeOcrResult({ blocks: primary }).blocks.some((block) => block.rect);
   const sectionBlocks = !hasPrimaryRegion ? sections.flatMap((section) => {
     const items = records(section.blocks).map(contentBlock);
     return items.length ? items : [contentBlock(section)];
   }) : [];
   const items = [...primary, ...sectionBlocks].filter((item) => item.text);
-  const normalized = normalizeOcrResult({ ...payload, blocks: items }, sourceSize);
-  return {
-    ...normalized,
-    payload,
-    blocks: normalized.blocks.map((block, index) => ({
-      ...block,
-      translatedText: text(items[index].translatedText),
-    })),
-  };
+  return { ...normalizeOcrResult({ ...payload, blocks: items }, sourceSize), payload };
 }
 
 function displayValue(value) {

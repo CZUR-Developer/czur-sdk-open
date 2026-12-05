@@ -165,7 +165,15 @@ void TestCommands(const std::string& input) {
     for (Json::const_iterator it = image_catalog["data"]["providers"][0]["capabilities"].begin(); it != image_catalog["data"]["providers"][0]["capabilities"].end(); ++it) {
         if (it->value("runtime", std::string()) == "online") { ++online_count; if (it->value("available", false)) ++available_count; }
     }
-    Require(online_count == 8 && available_count == 4, "eight image capabilities use actual scope discovery");
+    Require(online_count == 6 && available_count == 3, "six image capabilities use actual scope discovery");
+    Require(!IsOnlineAiImageCapability("hd_enhance") && !IsOnlineAiImageCapability("remove_watermark"),
+            "removed online image capabilities are rejected by the SDK catalog");
+    for (Json::const_iterator it = image_catalog["data"]["providers"][0]["capabilities"].begin();
+         it != image_catalog["data"]["providers"][0]["capabilities"].end(); ++it) {
+        Require(it->value("type", std::string()) != "hd_enhance" &&
+                    it->value("type", std::string()) != "remove_watermark",
+                "removed online image capabilities are not exposed");
+    }
     const Json submit = service.HandleRequest("a", Request("submit", "ocr.online_recognize", Json{{"input_path", input}, {"options", Json{{"languageType", "AUTO_DETECT"}}}}));
     Require(submit["code"] == 0 && submit["data"]["task"]["status"] == "completed", "online OCR works for Trial without local VIP gate");
     Require(submit["data"]["task"]["point_status"] == "RESERVED", "success is independent of delayed point settlement");
@@ -267,7 +275,7 @@ void TestImageTasks(const std::string& input, const std::string& output) {
         request.raw_capture.height = 10;
         request.auth_context = auth->Context("key-a");
         SdkImageEnhanceStep step;
-        step.type = "hd_enhance";
+        step.type = "doc_crop_enhance";
         request.pipeline.steps.push_back(step);
         const std::size_t before = online->requests.size();
         const CaptureTaskStartResult reserved = capture.ReserveTask(request);
@@ -281,7 +289,7 @@ void TestImageTasks(const std::string& input, const std::string& output) {
         }
         capture.CancelAndWait();
         Require(task.status == "completed" || task.status == "succeeded", "capture Open AI pipeline succeeds: " + task.message);
-        Require(online->requests.size() == before + 1 && online->requests.back().capability == "hd_enhance", "capture enhancement uses online provider");
+        Require(online->requests.size() == before + 1 && online->requests.back().capability == "doc_crop_enhance", "capture enhancement uses online provider");
         Require(online->requests.back().credentials.region == "global", "verified region reaches capture enhancement provider");
     }
     Require(auth->consume_count == 0, "Open image tasks do not consume legacy quotas");

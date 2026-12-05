@@ -472,7 +472,7 @@ export const messages = {
         onlineCapability: 'Online OCR capability',
         refreshOnlineCapabilities: 'Refresh online permissions and prices',
         onlineParameters: 'Online options (JSON)',
-        onlineParametersHint: 'Business parameters only. Translation uses sourceLanguage / targetLanguage; handwriting uses languageType. These are separate from local OCR languages.',
+        onlineParametersHint: 'Business parameters only. Handwriting recognition uses languageType, independently of the local OCR language setting.',
         onlinePrice: '{cost} points per call · input limit {size}',
         onlineChargeNotice: 'Online calls consume Open Platform AI points. Stopping local processing does not cancel the cloud task or guarantee a refund.',
         localCancellationNotice: 'Local waiting has stopped. The submitted cloud task may still complete and consume points.',
@@ -502,7 +502,6 @@ export const messages = {
         capabilities: {
           text_extract: 'Text extraction',
           handwriting_recognition: 'Handwriting recognition',
-          picture_translation: 'Image translation',
           formula_recognition: 'Formula recognition',
           question_recognition: 'Question recognition',
           document_parse: 'Document analysis',
@@ -1297,7 +1296,7 @@ export const messages = {
         onlineCapability: '在线 OCR 能力',
         refreshOnlineCapabilities: '刷新在线权限与价格',
         onlineParameters: '在线参数（JSON）',
-        onlineParametersHint: '仅填写业务参数。翻译使用 sourceLanguage / targetLanguage，手写识别使用 languageType；与本地 OCR 语言设置相互独立。',
+        onlineParametersHint: '仅填写业务参数。手写识别使用 languageType，与本地 OCR 语言设置相互独立。',
         onlinePrice: '每次 {cost} 积分 · 输入上限 {size}',
         onlineChargeNotice: '在线调用消耗开放平台 AI 积分。停止本地处理不等于取消云端任务，也不保证退还积分。',
         localCancellationNotice: '已停止本地等待。已提交的云端任务仍可能完成并消费积分。',
@@ -1327,7 +1326,6 @@ export const messages = {
         capabilities: {
           text_extract: '文字提取',
           handwriting_recognition: '手写识别',
-          picture_translation: '图片翻译',
           formula_recognition: '公式识别',
           question_recognition: '题目识别',
           document_parse: '文档分析',

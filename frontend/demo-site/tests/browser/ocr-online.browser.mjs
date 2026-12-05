@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const baseUrl = process.env.DEMO_URL || 'http://127.0.0.1:17081';
+const origin = new URL(baseUrl).origin;
 const screenshotDir = process.env.OCR_SCREENSHOTS;
 if (screenshotDir) await fs.mkdir(screenshotDir, { recursive: true });
 const browser = await chromium.launch({ headless: true, ...(process.env.CHROME_EXECUTABLE ? { executablePath: process.env.CHROME_EXECUTABLE } : {}) });
@@ -21,6 +22,8 @@ let uploadCount = 0;
 let getMode = 'running';
 let currentTask;
 const submittedIds = [];
+const submittedCapabilities = [];
+// The older Runtime advertises picture translation alongside supported OCR.
 const capabilities = ['text_extract', 'handwriting_recognition', 'picture_translation', 'formula_recognition', 'question_recognition', 'document_parse', 'id_card_recognition', 'social_security_card_recognition', 'hk_macau_travel_permit_recognition', 'degree_certificate_recognition', 'vehicle_license_recognition', 'driver_license_recognition'];
 const blocks = [{ text: 'First sample line', x: 30, y: 70, width: 240, height: 35, confidence: 0.97 }, { text: 'Second sample line', x: 30, y: 150, width: 260, height: 35, confidence: 0.94 }];
 const task = (capability, status = 'running') => ({ task_id: `fixture-task-${submitCount}`, capability, status, progress: status === 'completed' ? 100 : 40,
@@ -32,7 +35,8 @@ const task = (capability, status = 'running') => ({ task_id: `fixture-task-${sub
   }, assets: [],
 });
 await page.addInitScript(() => { localStorage.setItem('sdk-demo-site-locale', 'en'); localStorage.setItem('sdk-demo-site-token', 'fixture-no-real-key'); });
-await page.routeWebSocket(/ws:\/\//, (socket) => {
+await page.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+await page.routeWebSocket(/^wss?:\/\//, (socket) => {
   socket.onMessage((message) => {
     const request = JSON.parse(String(message));
     let data = {}; let code = 0; let messageText = 'ok';
@@ -42,6 +46,7 @@ await page.routeWebSocket(/ws:\/\//, (socket) => {
     if (request.method === 'ocr.online_capabilities') data = { result_schema_versions: ['legacy', '1.0'], capabilities: capabilities.map((capability) => ({ capability, resultKind: 'STRUCTURED', pointCost: 1, maxInputBytes: 8388608 })) };
     if (request.method === 'ocr.online_recognize') {
       submitCount += 1; submittedIds.push(request.params.client_request_id);
+      submittedCapabilities.push(request.params.capability);
       currentTask = task(request.params.capability, getMode === 'complete' ? 'completed' : 'running');
       data = { accepted: true, task_id: currentTask.task_id, task: currentTask };
     }
@@ -88,7 +93,10 @@ try {
   await page.keyboard.press('Escape');
   await page.getByTestId('ocr-source-online').click();
   await page.waitForFunction(() => !document.querySelector('[data-testid="ocr-extract"]').disabled);
-  assert.equal(await page.getByTestId('online-capability').locator('option').count(), 12);
+  const onlineCapability = page.getByTestId('online-capability');
+  assert.equal(await onlineCapability.locator('option:enabled').count(), 11);
+  assert.equal(await onlineCapability.locator('option').count(), 11);
+  assert.equal(await onlineCapability.locator('option[value="picture_translation"]').count(), 0);
   await page.getByTestId('ocr-extract').click();
   await page.waitForFunction(() => document.querySelector('[data-testid="online-query"]'));
   assert.equal(await page.getByTestId('ocr-extract').isDisabled(), true);
@@ -125,6 +133,10 @@ try {
   await page.getByTestId('ocr-extract').click();
   await page.getByTestId('online-cancel').click();
   await page.getByText('Local waiting has stopped.', { exact: false }).waitFor();
+  assert.deepEqual(submittedCapabilities, ['text_extract', 'text_extract', 'formula_recognition', 'question_recognition', 'handwriting_recognition']);
+  await page.getByRole('link', { name: 'Connection & Auth', exact: true }).click();
+  await page.getByText('ocr.extract_text, ocr.recognize, text_extract', { exact: false }).waitFor();
+  assert.doesNotMatch(await page.locator('main').innerText(), /picture_translation/);
   assert.equal(pageErrors.length, 0, pageErrors.join('\n'));
-  console.log(JSON.stringify({ checks: ['local-default', 'coordinates-bidirectional', 'fullscreen-transform', '12-capabilities', 'inflight-dedup', 'mode-image-resume', 'error-terminal-retry', 'reserved-success', 'formula-render', 'question-readonly', 'local-cancel-notice'], submitCount, pageErrors, screenshotDir }, null, 2));
+  console.log(JSON.stringify({ checks: ['local-default', 'coordinates-bidirectional', 'fullscreen-transform', '11-capabilities', 'legacy-catalog-filter', 'auth-capability-filter', 'inflight-dedup', 'mode-image-resume', 'error-terminal-retry', 'reserved-success', 'formula-render', 'question-readonly', 'local-cancel-notice'], submitCount, pageErrors, screenshotDir }, null, 2));
 } finally { await browser.close(); }

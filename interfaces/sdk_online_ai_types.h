@@ -73,8 +73,6 @@ static const SdkOnlineAiCapabilityInfo kSdkOnlineAiCapabilities[] = {
     {"remove_handwriting", true, "Remove handwriting", "去手写"},
     {"doc_repair", true, "Document repair", "文档修复"},
     {"remove_moire", true, "Remove moire", "去摩尔纹"},
-    {"hd_enhance", true, "HD enhancement", "变清晰"},
-    {"remove_watermark", true, "Remove watermark", "去水印"},
     {"document_denoise", true, "Document cleanup", "文档去污"},
     {"exam_enhance", true, "Exam paper enhancement", "试卷增强"},
     {"text_extract", false, "Text extraction", "文字提取"},

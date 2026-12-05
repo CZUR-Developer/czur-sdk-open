@@ -29,14 +29,8 @@
       <div v-if="question.analysis" class="mt-2 text-sm"><strong>{{ t('pages.ocrRecognition.analysis') }}: </strong><div class="recognition-content" v-html="renderOcrMarkdown(displayValue(question.analysis))" /></div>
       <div v-for="(formula, formulaIndex) in records(question.formulas)" :key="formulaIndex" class="recognition-content overflow-auto" v-html="renderOcrFormula(formula.latex || formula.text || '')" />
     </div>
-    <div v-if="paragraphs.length" class="space-y-3">
-      <article v-for="(paragraph, index) in paragraphs" :key="index" class="rounded-xl border border-slate-200 p-3">
-        <p class="whitespace-pre-wrap text-sm text-slate-500">{{ paragraph.sourceText }}</p>
-        <p class="mt-2 whitespace-pre-wrap text-sm font-medium text-slate-800">{{ paragraph.translatedText }}</p>
-      </article>
-    </div>
     <div v-if="documentText" class="recognition-content max-h-[600px] overflow-auto rounded-xl border border-slate-200 bg-white p-4" v-html="renderOcrMarkdown(documentText)" />
-    <p v-else-if="payload.fullText && !paragraphs.length && !questions.length" class="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{{ payload.fullText }}</p>
+    <p v-else-if="payload.fullText && !questions.length" class="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm text-slate-700">{{ payload.fullText }}</p>
     <p v-if="!hasReadableContent" class="text-sm text-slate-500">{{ t('pages.ocrRecognition.noReadableResult') }}</p>
     <div v-if="assets.length" class="grid gap-3 sm:grid-cols-2">
       <article v-for="asset in assets" :key="asset.id" class="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
@@ -68,12 +62,11 @@ const fields = computed(() => [...records(props.payload.fields), ...records(prop
 const formulas = computed(() => records(props.payload.formulas));
 const tables = computed(() => records(props.payload.tables).filter((table) => Array.isArray(table.matrix)));
 const questions = computed(() => records(props.payload.questions));
-const paragraphs = computed(() => records(props.payload.paragraphs));
 const documentText = computed(() => {
   if (typeof props.payload.markdown === 'string') return props.payload.markdown;
   return props.assets.find((asset) => asset.contentType.includes('markdown') || /markdown|\.md$/i.test(asset.kind || asset.name))?.text || '';
 });
-const hasReadableContent = computed(() => Boolean(fields.value.length || formulas.value.length || tables.value.length || questions.value.length || paragraphs.value.length || documentText.value || props.payload.fullText || props.assets.length));
+const hasReadableContent = computed(() => Boolean(fields.value.length || formulas.value.length || tables.value.length || questions.value.length || documentText.value || props.payload.fullText || props.assets.length));
 function questionOptions(value: unknown): string[] {
   if (Array.isArray(value)) return value.map(displayValue).filter(Boolean);
   if (value !== null && typeof value === 'object') return Object.entries(value).map(([key, option]) => `${key}. ${displayValue(option)}`);
