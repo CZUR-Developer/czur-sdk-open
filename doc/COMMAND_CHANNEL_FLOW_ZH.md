@@ -105,6 +105,60 @@ wss://127.0.0.1:18090
 }
 ```
 
+### `device.switchTrueColorMode`
+
+`device.list`、`device.get`、`device.open` 返回的 `features.true_color_mode` 表示机型是否支持真彩切换，不表示当前开关状态。该值读取当前机型配置的 `TrueColorMode`；配置缺失或为 `false` 时返回 `false`。现有 `features.image_transfer_protocol` 保持不变。SDK 不额外执行客户端的固件版本探测。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `device_id` | string | 必填非空设备 ID。 |
+| `enabled` | boolean | 必填；`true` 设置为照片模式（真彩开），`false` 设置为文档模式（真彩关）。缺失或类型错误均返回 `1002 InvalidParams`，不会默认关闭。 |
+
+- 要求有效绑定会话、对应 capability 和设备授权范围；不消耗采集或图像处理额度。
+- 先调用 `device.open`。预览中可以切换，不会主动停止或重启视频流；正在拍照采集时返回 `1201 DeviceBusy`。
+- 成功返回 `data.device_id`、`data.enabled` 和 `data.applied=true`。`enabled` 是成功提交的目标值，`applied` 表示底层指令返回成功，不代表从硬件回读了当前状态。
+- 设置仅即时生效；SDK 不持久化、不在重新打开设备时恢复，也不修改机型能力标记。此方法与图像后处理的 `color_mode` / `image.apply_color_mode` 无关。
+
+| 错误码 | 含义 |
+| --- | --- |
+| `1002 InvalidParams` | 必填参数缺失、为空或类型错误。 |
+| `1105 DeviceNotInAuthScope` | 设备不在当前会话授权范围。 |
+| `1200 DeviceNotFound` | 设备不存在。 |
+| `1201 DeviceBusy` | 设备正在拍照采集。 |
+| `1203 DeviceNotOpen` | 设备尚未打开。 |
+| `1204 DeviceModelUnsupported` | 机型配置未声明支持真彩切换。 |
+| `1901 ProviderNotReady` | Provider 或私有调用入口尚未就绪。 |
+| `1902 ProviderCallFailed` | 底层真彩切换指令失败。 |
+
+请求示例（先完成授权并打开支持该能力的设备；设备 ID 仅为示意）：
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "method": "device.switchTrueColorMode",
+  "params": {
+    "device_id": "mock-device-01",
+    "enabled": true
+  }
+}
+```
+
+成功响应示例：
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "device_id": "mock-device-01",
+    "enabled": true,
+    "applied": true
+  },
+  "ts": 1710000000
+}
+```
+
 ## 事件模型
 
 服务端主动事件与请求响应分离：
@@ -262,6 +316,7 @@ wss://127.0.0.1:18090
 - `curved_book.smart_paging`：是否左右分页；关闭时输出整张展平图。
 - `curved_book.crop_border.enabled/width/height`：裁边开关与裁边参数。
 - `curved_book.auto_complete`：页面自动补全。
+- `curved_book.auto_deskew`：展平分页后逐页校正文字行倾斜。默认 `true`，开启 `smart_paging` 时生效。
 
 独立 `image.process` 的曲面书籍处理只使用基于边缘的展平。激光线展平仅在采集流中对支持激光线的设备生效，因为它依赖设备激光标定数据，以及和原图同时采集得到的激光图。
 
@@ -581,3 +636,62 @@ sequenceDiagram
     App->>Auth: 必要时先消费 quota
     App-->>Client: business response
 ```
+
+## 在线 AI：图像增强与 OCR（结果版本 1.0）
+
+Open SDK 在线 AI 使用当前连接已经验证的 `online_api_key`，不使用成者云用户 Bearer。
+服务端按 App 已启用能力与 Key AI scope 的交集鉴权，并使用开放平台账号积分。
+本地 OCR 的等级、语言和导出协议保持不变；SDK Local 的旧 V1 增强与额度确认也保持不变。
+
+### 能力分类
+
+- 对外文档列出五项在线图像增强能力：`doc_crop_enhance`、`remove_handwriting`、`doc_repair`、
+  `document_denoise`（文档去污）、`exam_enhance`（试卷增强）。
+  继续通过 `image.enhance` 和 capture 的增强 pipeline 调用。
+- 在线通用识别：`text_extract`、`handwriting_recognition`、`picture_translation`、
+  `formula_recognition`、`question_recognition`；文档分析 `document_parse` 继续由在线 OCR 命令支持。
+- 证件与票据十项：`id_card_recognition`、
+  `social_security_card_recognition`、`hk_macau_travel_permit_recognition`、
+  `degree_certificate_recognition`、`vehicle_license_recognition`、`driver_license_recognition`、
+  `medical_report_recognition`、`pharmaceutical_inspection_report_recognition`、
+  `overseas_receipt_recognition`、`vat_invoice_recognition`。其中医疗报告使用全文与文字块，
+  其余返回结构化字段；不把文字块当作服务端已解析的字段。
+- 证件照生成及尚未开放的客户端能力不属于本次 SDK 白名单。图片翻译属于 OCR，并可返回翻译图。
+
+`image.enhance_capabilities` 合并本地能力与在线能力；在线 `available` 以当前 Key 的云端目录为准，
+不能仅因存在 API Key 就声称已开通。原别名 `document_rectify_enhance`、`remove_background_texture`
+分别规范化为 `doc_crop_enhance`、`doc_repair`。
+
+### 在线 OCR 命令
+
+| 方法 | 参数 | 结果 |
+| --- | --- | --- |
+| `ocr.online_capabilities` | 无 | `capabilities[]`、`result_schema_versions[]`；只返回 SDK 支持且云端授权的 OCR |
+| `ocr.online_recognize` | 单图 `input_upload_id` 或 `input_path`，`capability`（默认 `text_extract`），`options` 对象，可选 `client_request_id` | `accepted`、`task_id`、`task` |
+| `ocr.online_get` | `task_id` | `task_id`、`task` |
+| `ocr.online_cancel` | `task_id` | `cancelled`、`cancellation_scope: "local"`、`warning`、`task` |
+
+`task` 包含 `task_id/client_request_id/capability/status/phase/progress/cloud_status/cloud_request_id`、
+`result_schema_version/result`、`point_cost/point_status`、`output_path/assets`、`message/error/cancel_requested`。
+SDK `status` 为 `queued/running/completed/failed/cancelled`；`cloud_status` 保留云端状态。
+`result` 是版本 1.0 的标准业务 payload，不是供应商原始 JSON。
+
+即使云端同步完成，`online_recognize` 也返回同一种任务结构。
+`SUCCESS + RESERVED` 表示业务结果成功而积分结算尚在处理中，不应重提任务。
+任务查询、取消及本地制品下载受创建连接约束；连接关闭、销毁授权或换 Key 会撤销该连接的在线任务/制品索引。
+
+### 幂等、计费和取消
+
+- SDK 请求云端前先检查结果版本 1.0 与有效能力。没有新版 Open AI Provider 或服务契约时不回退 V1。
+- 显式 `client_request_id` 用于同一业务提交的重试，参数及输入不变才能重放；省略时 SDK 生成唯一 ID。
+  图像 pipeline 每个父任务仅生成一次随机 namespace，各步骤和页面派生稳定子 ID，不依赖重启后会复用的本地序号。
+- Open AI 自行预扣、确认或释放积分；Open 图像、capture、OCR 不再额外调用旧 `sdk/auth/consume`。
+- 当前 Open AI 没有远端取消接口。`online_cancel` 停止本地等待、传输和结果发布，
+  **不能保证云端任务取消，也不承诺退款**；已提交的任务仍可能完成并消费积分。
+- “已取消”快照不等于实际网络/写盘已经退出；`storage.cleanup_temp` 在实际任务尚活跃时返回 `StorageBusy`。
+- 返回 Web 的资产 URL 只指向本地授权下载；云对象 ID 不通过 JavaScript Number 往返。
+
+Demo 的「云端能力」栏目按在线通用识别、证件与票据、图像处理展示单图、单能力调用，
+无需手工配置图像增强工作流。原有 OCR 页的本地/在线切换仅决定文字提取走
+`ocr.extract_text` 还是 `ocr.online_recognize`。
+默认仍为本地，不自动上传、不自动降级；`ocr.recognize/get/cancel` 的本地导出流程不受影响。

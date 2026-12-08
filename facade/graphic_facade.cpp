@@ -118,7 +118,8 @@ Json CurvedBookToJson(const SdkCurvedBookOptions& options) {
                 {"smart_paging", options.smart_paging},
                 {"crop_border", CropBorderToJson(options.crop_border)},
                 {"crop_center", CropCenterToJson(options.crop_center)},
-                {"auto_complete", options.auto_complete}};
+                {"auto_complete", options.auto_complete},
+                {"auto_deskew", options.auto_deskew}};
 }
 
 Json ImageProcessRequestToJson(const SdkImageProcessRequest& request) {

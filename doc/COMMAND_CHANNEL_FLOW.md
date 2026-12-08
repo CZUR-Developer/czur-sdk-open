@@ -106,6 +106,60 @@ Partial `data` example with an illustrative SN; all other response fields remain
 }
 ```
 
+### `device.switchTrueColorMode`
+
+`features.true_color_mode` in `device.list`, `device.get`, and `device.open` reports whether the model supports true-color switching, not whether true color is currently enabled. The value comes from `TrueColorMode` in the current model configuration; a missing or `false` entry returns `false`. Existing `features.image_transfer_protocol` behavior is unchanged. The SDK does not add the client's firmware-version probing.
+
+| Parameter | Type | Notes |
+| --- | --- | --- |
+| `device_id` | string | Required, non-empty device ID. |
+| `enabled` | boolean | Required. `true` selects photo mode (true color on); `false` selects document mode (true color off). A missing or incorrectly typed value returns `1002 InvalidParams`; it does not default to off. |
+
+- Requires a valid bound session, matching capability, and device auth scope. Does not consume capture or image-processing quota.
+- Call `device.open` first. Switching is allowed during preview and does not actively stop or restart the video stream. An active still capture returns `1201 DeviceBusy`.
+- Success returns `data.device_id`, `data.enabled`, and `data.applied=true`. `enabled` echoes the successfully submitted target; `applied` means the underlying command succeeded, not that the hardware state was read back.
+- Applies immediately only. The SDK does not persist the choice, restore it when reopening the device, or change the model capability flag. This method is separate from image post-processing through `color_mode` / `image.apply_color_mode`.
+
+| Error | Meaning |
+| --- | --- |
+| `1002 InvalidParams` | A required parameter is missing, empty, or incorrectly typed. |
+| `1105 DeviceNotInAuthScope` | Device is outside the current session's auth scope. |
+| `1200 DeviceNotFound` | Device does not exist. |
+| `1201 DeviceBusy` | A still capture is in progress. |
+| `1203 DeviceNotOpen` | Device is not open. |
+| `1204 DeviceModelUnsupported` | Model configuration does not declare true-color switching support. |
+| `1901 ProviderNotReady` | Provider or private entry point is not ready. |
+| `1902 ProviderCallFailed` | The underlying true-color switch command failed. |
+
+Request example (authenticate and open a supported device first; the device ID is illustrative):
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "method": "device.switchTrueColorMode",
+  "params": {
+    "device_id": "mock-device-01",
+    "enabled": true
+  }
+}
+```
+
+Successful response example:
+
+```json
+{
+  "request_id": "req-true-color-001",
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "device_id": "mock-device-01",
+    "enabled": true,
+    "applied": true
+  },
+  "ts": 1710000000
+}
+```
+
 ## Event Shape
 
 Server-pushed events stay separate from request/response traffic:
@@ -262,6 +316,7 @@ Curved-book mode supports:
 - `curved_book.smart_paging`: split into left/right pages; disabled means output one flattened image.
 - `curved_book.crop_border.enabled/width/height`: crop-border switch and margins.
 - `curved_book.auto_complete`: automatic page completion.
+- `curved_book.auto_deskew`: corrects text-line skew on each page after flattening and splitting. Defaults to `true` and applies when `smart_paging` is enabled.
 
 Standalone `image.process` curved-book processing uses edge-based flattening only. Laser-line flattening is only available in the capture flow for supported devices, because it requires device laser calibration data and the laser image captured together with the original image.
 

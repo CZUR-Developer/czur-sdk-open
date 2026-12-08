@@ -8,6 +8,7 @@ export type DemoNavKey =
   | 'image-processing'
   | 'image-enhancement'
   | 'ocr-recognition'
+  | 'online-ai'
   | 'file-conversion'
   | 'sane-scanning'
   | 'twain-scanning'

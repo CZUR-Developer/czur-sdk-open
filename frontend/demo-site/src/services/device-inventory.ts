@@ -16,6 +16,7 @@ export interface DeviceDescriptorPayload {
   supports_video?: boolean;
   features?: {
     image_transfer_protocol?: boolean;
+    true_color_mode?: boolean;
   };
 }
 

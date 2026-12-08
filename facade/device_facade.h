@@ -40,6 +40,7 @@ public:
                                        std::string* message) const;
     SdkDeviceOpenResult OpenDevice(const AuthContext& auth_context, const SdkDeviceOpenRequest& request) const;
     SdkDeviceCloseResult CloseDevice(const AuthContext& auth_context, const SdkDeviceCloseRequest& request) const;
+    SdkTrueColorModeResult SwitchTrueColorMode(const AuthContext& auth_context, const SdkTrueColorModeRequest& request) const;
     void CaptureStill(const AuthContext& auth_context, const SdkCaptureRequest& request, SdkCaptureCallback callback) const;
     SdkVideoStartResult StartVideo(const AuthContext& auth_context,
                                    const SdkVideoStartRequest& request,
