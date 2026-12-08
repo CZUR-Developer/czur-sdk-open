@@ -188,6 +188,8 @@ struct SdkDeviceDescriptor {
     bool authorized = false;
     bool supports_video = false;
     bool image_transfer_protocol = false;
+    // Device capability, not the currently selected hardware IQ mode.
+    bool true_color_mode = false;
     std::vector<SdkVideoResolution> resolutions;
     SdkCaptureOutputCapabilities capture_output;
 };
@@ -207,6 +209,18 @@ struct SdkDeviceOpenResult {
     SdkDeviceDescriptor device;
     // Optional unique SN read through a device command, never the UVC serial.
     std::string device_sn;
+};
+
+struct SdkTrueColorModeRequest {
+    std::string device_id;
+    bool enabled = false;
+};
+
+struct SdkTrueColorModeResult {
+    int code = ToCode(SdkStatusCode::Ok);
+    std::string message = "ok";
+    bool applied = false;
+    bool enabled = false;
 };
 
 struct SdkDeviceCloseRequest {
@@ -416,6 +430,7 @@ struct SdkCurvedBookOptions {
     SdkCropBorderOptions crop_border;
     SdkCropCenterOptions crop_center;
     bool auto_complete = false;
+    bool auto_deskew = true;
 };
 
 struct SdkImageProcessRequest {
@@ -1267,6 +1282,8 @@ struct SdkImageEnhanceStepRequest {
     std::string output_dir;
     std::string online_api_key;
     std::string online_base_url;
+    std::string online_request_prefix;
+    std::string online_region;
 };
 
 struct SdkImageEnhanceStepResult {
@@ -1322,6 +1339,11 @@ struct SdkImageEnhanceTaskRequest {
     std::string online_session_token;
     std::string online_base_url;
     std::string authz_base_url;
+    std::string online_request_prefix;
+    std::string online_region;
+    // Trusted host policy, not accepted from public command JSON. Local retains
+    // its legacy quota confirmation; Open AI settles its own points remotely.
+    bool confirm_online_enhance_quota = true;
 };
 
 struct SdkImageEnhanceTaskResult {

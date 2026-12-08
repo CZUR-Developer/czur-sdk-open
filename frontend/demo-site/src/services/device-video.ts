@@ -39,6 +39,7 @@ interface DetectedRect {
 
 interface DeviceFeatures {
   image_transfer_protocol: boolean;
+  true_color_mode: boolean;
 }
 
 export interface OutputTargetSizeOption {
@@ -61,6 +62,10 @@ interface DeviceVideoState {
   startState: ExecutionState;
   stopState: ExecutionState;
   videoState: ExecutionState;
+  trueColorState: ExecutionState;
+  // Last successfully submitted target only; the SDK does not read hardware state.
+  trueColorMode: boolean | null;
+  trueColorErrorMessage: string;
   errorMessage: string;
   features: DeviceFeatures;
   captureOutput: CaptureOutputCapabilities;
@@ -105,8 +110,11 @@ const state = reactive<DeviceVideoState>({
   startState: 'idle',
   stopState: 'idle',
   videoState: 'idle',
+  trueColorState: 'idle',
+  trueColorMode: null,
+  trueColorErrorMessage: '',
   errorMessage: '',
-  features: { image_transfer_protocol: false },
+  features: { image_transfer_protocol: false, true_color_mode: false },
   captureOutput: { target_size_supported: false, target_sizes: [] },
   resolutions: [],
   selectedResolutionKey: '',
@@ -130,6 +138,7 @@ let videoContext: CanvasRenderingContext2D | null = null;
 let pendingFrame: PendingVideoFrame | null = null;
 let decodingFrame = false;
 let streamGeneration = 0;
+let trueColorGeneration = 0;
 let nextSyntheticFrameSeq = 1;
 let lastRenderedFrame: RenderedVideoFrame | null = null;
 
@@ -140,7 +149,7 @@ export async function selectDevice(deviceId: string): Promise<void> {
   state.selectedDeviceId = deviceId;
   state.opened = false;
   state.closeState = 'idle';
-  state.features = { image_transfer_protocol: false };
+  state.features = { image_transfer_protocol: false, true_color_mode: false };
   state.captureOutput = { target_size_supported: false, target_sizes: [] };
   state.resolutions = [];
   state.selectedResolutionKey = '';
@@ -182,6 +191,7 @@ export async function openSelectedDevice(): Promise<void> {
     state.openState = 'blocked';
     return;
   }
+  resetTrueColorMode();
   state.openState = 'running';
   state.errorMessage = '';
   const response = await sendBoundCommand('device.open', {
@@ -227,6 +237,8 @@ export async function openSelectedDevice(): Promise<void> {
 }
 
 export async function closeSelectedDevice(): Promise<void> {
+  // A close may race an already submitted switch, even if closing later fails.
+  resetTrueColorMode();
   closeVideoSocket();
   if (!state.selectedDeviceId) {
     resetPreview();
@@ -270,6 +282,70 @@ export async function closeSelectedDevice(): Promise<void> {
     detail: `device.close released ${deviceId}${streamId ? ` and stopped ${streamId}` : ''}.`,
     tone: 'info',
   });
+}
+
+export async function switchTrueColorMode(enabled: boolean): Promise<void> {
+  if (state.trueColorState === 'running') {
+    return;
+  }
+  if (!state.selectedDeviceId || !state.opened || !state.features.true_color_mode ||
+      state.openState === 'running' || state.closeState === 'running') {
+    state.trueColorState = 'blocked';
+    return;
+  }
+  const deviceId = state.selectedDeviceId;
+  const generation = trueColorGeneration;
+  const isCurrent = () => generation === trueColorGeneration && deviceId === state.selectedDeviceId && state.opened;
+  state.trueColorState = 'running';
+  state.trueColorErrorMessage = '';
+  try {
+    const response = await sendBoundCommand('device.switchTrueColorMode', {
+      params: { device_id: deviceId, enabled },
+    });
+    if (!isCurrent()) {
+      return;
+    }
+    if (!isOkResponse(response)) {
+      state.trueColorState = 'error';
+      state.trueColorErrorMessage = response.message;
+      recordAlert({
+        name: 'TRUE_COLOR_MODE_FAILED',
+        method: 'device.switchTrueColorMode',
+        code: response.code,
+        message: response.message,
+      });
+      return;
+    }
+    if (response.data.applied !== true || response.data.enabled !== enabled || response.data.device_id !== deviceId) {
+      throw new Error('device.switchTrueColorMode did not confirm the requested setting');
+    }
+    state.trueColorMode = enabled;
+    state.trueColorState = 'success';
+    recordRuntimeEvent({
+      title: 'device.true_color_mode_applied',
+      detail: `device.switchTrueColorMode submitted enabled=${enabled} to ${deviceId}.`,
+      tone: 'success',
+    });
+  } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
+    state.trueColorState = 'error';
+    state.trueColorErrorMessage = error instanceof Error ? error.message : 'device.switchTrueColorMode failed';
+    recordAlert({
+      name: 'TRUE_COLOR_MODE_FAILED',
+      method: 'device.switchTrueColorMode',
+      code: 'CLIENT_ERROR',
+      message: state.trueColorErrorMessage,
+    });
+  }
+}
+
+function resetTrueColorMode(): void {
+  trueColorGeneration += 1;
+  state.trueColorState = 'idle';
+  state.trueColorMode = null;
+  state.trueColorErrorMessage = '';
 }
 
 export async function startVideo(profile?: unknown, pipeline?: unknown): Promise<void> {
@@ -388,6 +464,7 @@ export async function setSelectedResolution(key: string): Promise<void> {
 }
 
 export function resetDeviceVideo(): void {
+  resetTrueColorMode();
   closeVideoSocket();
   state.selectedDeviceId = '';
   state.detailState = 'idle';
@@ -398,7 +475,7 @@ export function resetDeviceVideo(): void {
   state.videoState = 'idle';
   state.errorMessage = '';
   state.resolutions = [];
-  state.features = { image_transfer_protocol: false };
+  state.features = { image_transfer_protocol: false, true_color_mode: false };
   state.captureOutput = { target_size_supported: false, target_sizes: [] };
   state.selectedResolutionKey = '';
   state.opened = false;
@@ -419,13 +496,14 @@ export function handleDeviceRemoved(deviceId: string, reason = 'hotplug_removed'
   if (!matched) {
     return false;
   }
+  resetTrueColorMode();
   closeVideoSocket();
   resetPreview();
   state.selectedDeviceId = '';
   state.detailState = 'idle';
   state.opened = false;
   state.resolutions = [];
-  state.features = { image_transfer_protocol: false };
+  state.features = { image_transfer_protocol: false, true_color_mode: false };
   state.captureOutput = { target_size_supported: false, target_sizes: [] };
   state.selectedResolutionKey = '';
   state.openState = 'idle';
@@ -442,6 +520,7 @@ export function clearSelectionIfDeviceMissing(activeDeviceIds: string[], reason 
     return false;
   }
   const removedDeviceId = state.selectedDeviceId;
+  resetTrueColorMode();
   closeVideoSocket();
   resetPreview();
   // 热插拔后不同页面共享同一份预览状态；列表刷新发现旧设备不存在时，先清掉旧 device_id，避免后续 device.get/open 继续请求已移除设备。
@@ -454,7 +533,7 @@ export function clearSelectionIfDeviceMissing(activeDeviceIds: string[], reason 
   state.videoState = 'idle';
   state.errorMessage = `device unavailable (${reason})`;
   state.resolutions = [];
-  state.features = { image_transfer_protocol: false };
+  state.features = { image_transfer_protocol: false, true_color_mode: false };
   state.captureOutput = { target_size_supported: false, target_sizes: [] };
   state.selectedResolutionKey = '';
   state.opened = false;
@@ -734,11 +813,12 @@ function asResolutions(value: unknown): DeviceResolution[] {
 
 function asFeatures(value: unknown): DeviceFeatures {
   if (!value || typeof value !== 'object') {
-    return { image_transfer_protocol: false };
+    return { image_transfer_protocol: false, true_color_mode: false };
   }
   const features = value as Record<string, unknown>;
   return {
     image_transfer_protocol: Boolean(features.image_transfer_protocol),
+    true_color_mode: features.true_color_mode === true,
   };
 }
 

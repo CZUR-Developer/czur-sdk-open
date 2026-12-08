@@ -10,6 +10,7 @@
 #include "i_sdk_graphic_provider.h"
 #include "i_sdk_image_enhance_provider.h"
 #include "i_sdk_ocr_provider.h"
+#include "i_sdk_online_ai_provider.h"
 #include "i_sdk_ofd_provider.h"
 #include "i_sdk_recognition_provider.h"
 #include "i_sdk_sane_provider.h"
@@ -25,6 +26,7 @@ struct ProviderBundle {
     std::shared_ptr<ISdkGraphicProvider> graphic_provider;
     std::shared_ptr<ISdkImageEnhanceProvider> image_enhance_provider;
     std::shared_ptr<ISdkOcrProvider> ocr_provider;
+    std::shared_ptr<ISdkOnlineAiProvider> online_ai_provider;
     std::shared_ptr<ISdkOfdProvider> ofd_provider;
     std::shared_ptr<ISdkRecognitionProvider> recognition_provider;
     std::shared_ptr<ISdkSaneProvider> sane_provider;

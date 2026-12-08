@@ -150,7 +150,9 @@ const authContextItems = computed(() => {
     ? authContext.device_scope.map((item) => `${item.vid}:${item.pid}`).join(', ')
     : t('common.notSet');
   const capabilities = Array.isArray(authContext.capabilities)
-    ? authContext.capabilities.join(', ')
+    ? authContext.capabilities
+      .filter((capability) => capability !== 'picture_translation' && capability !== 'remove_moire')
+      .join(', ')
     : t('common.notSet');
 
   return [

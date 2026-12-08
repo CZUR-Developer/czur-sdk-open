@@ -36,6 +36,8 @@ struct CaptureTaskStartRequest {
     std::string online_api_key;
     std::string online_base_url;
     std::string authz_base_url;
+    std::string online_request_prefix;
+    std::string online_region;
     bool confirm_online_enhance_quota = false;
     // Typed Local callers retain acquisition diagnostics; Open keeps its historic
     // CaptureFailed normalization unless a caller explicitly opts in.

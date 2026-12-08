@@ -227,6 +227,7 @@ set(SDK_OPEN_CORE_SRCS
     application/capture_task_service.cpp
     application/command_application_service.cpp
     application/image_enhance_task_service.cpp
+    application/online_ai_image_step.cpp
     application/image_enhance_quota.cpp
     application/image_enhance_workflow_store.cpp
     application/runtime_record_service.cpp
@@ -486,6 +487,29 @@ if(BUILD_SDK_OPEN_TESTS)
     )
     add_test(NAME sdk_open.auth_region_contract
              COMMAND sdk_open_auth_region_contract_test)
+
+    if(NOT (WIN32 AND SDK_OPEN_USE_PRIVATE_PROVIDER))
+        add_executable(sdk_open_device_true_color_mode_test
+            test/device_true_color_mode_test.cpp
+        )
+        target_include_directories(sdk_open_device_true_color_mode_test PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/providers/mock"
+        )
+        target_link_libraries(sdk_open_device_true_color_mode_test PRIVATE
+            sdk_open_runtime sdk_mock_providers
+        )
+        add_test(NAME sdk_open.device_true_color_mode COMMAND sdk_open_device_true_color_mode_test)
+        set_tests_properties(sdk_open.device_true_color_mode PROPERTIES TIMEOUT 30)
+    endif()
+
+    if(NOT (WIN32 AND SDK_OPEN_USE_PRIVATE_PROVIDER))
+    add_executable(sdk_open_online_ai_contract_test test/online_ai_contract_test.cpp)
+    target_include_directories(sdk_open_online_ai_contract_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/providers/mock")
+    target_link_libraries(sdk_open_online_ai_contract_test PRIVATE sdk_open_core sdk_mock_providers)
+    add_test(NAME sdk_open.online_ai_contract COMMAND sdk_open_online_ai_contract_test
+        "${CMAKE_CURRENT_BINARY_DIR}/online-ai-contract-test")
+    set_tests_properties(sdk_open.online_ai_contract PROPERTIES TIMEOUT 30)
+    endif()
 
     add_executable(sdk_open_ocr_language_contract_test
         test/ocr_language_contract_test.cpp

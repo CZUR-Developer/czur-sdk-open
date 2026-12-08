@@ -19,6 +19,7 @@
 
 #include "sdk_runtime_paths.h"
 #include "image_enhance_workflow_store.h"
+#include "online_ai_image_step.h"
 #include "sdk_entitlement_policy.h"
 #include "sdk_logger.h"
 #include "sdk_ocr_language.h"
@@ -96,7 +97,22 @@ std::string NormalizeLower(std::string value) {
 }
 
 bool HasOnlineImageEnhanceApiKey(const AuthorizationService::SessionResult& session_result) {
-    return !session_result.token.empty();
+    return session_result.auth_context.license_mode == "online_api_key" && !session_result.token.empty();
+}
+
+bool PipelineHasOnlineAi(const SdkImageEnhancePipeline& pipeline) {
+    for (std::vector<SdkImageEnhanceStep>::const_iterator it = pipeline.steps.begin(); it != pipeline.steps.end(); ++it) {
+        if (it->enabled && IsOnlineAiImageCapability(it->type)) return true;
+    }
+    return false;
+}
+
+SdkAccountType RequiredOpenEnhanceTier(const SdkImageEnhancePipeline& pipeline) {
+    SdkImageEnhancePipeline local = pipeline;
+    for (std::vector<SdkImageEnhanceStep>::iterator it = local.steps.begin(); it != local.steps.end(); ++it) {
+        if (IsOnlineAiImageCapability(it->type)) it->enabled = false;
+    }
+    return RequiredTierForEnhancePipeline(local);
 }
 
 std::string ProviderNameOrEmpty(const Json& provider_names, const char* key) {
@@ -589,7 +605,9 @@ bool IsStorageWritingMethod(const std::string& method) {
     return method == "capture.take" || method == "image.process" ||
            method == "image.process_page" || method == "image.apply_color_mode" ||
            method == "image.enhance" || method == "ocr.recognize" ||
-           method == "file.convert" || method == "sane.scan" ||
+           method == "file.convert" || method == "ocr.online_recognize" ||
+           method == "ocr.online_get" || method == "ocr.online_cancel" ||
+           method == "auth.create_session" || method == "auth.destroy_session" || method == "sane.scan" ||
            method == "twain.scan";
 }
 
@@ -762,6 +780,7 @@ SdkCurvedBookOptions ParseCurvedBookOptions(const Json& obj, const SdkCurvedBook
                                                  options.crop_center.enabled,
                                                  options.crop_center.margin);
     options.auto_complete = GetOptionalBoolAnyField(obj, {"auto_complete", "autoComplete"}, options.auto_complete);
+    options.auto_deskew = GetOptionalBoolAnyField(obj, {"auto_deskew", "autoDeskew"}, options.auto_deskew);
     if (options.finger_type != "without_sleeve") {
         options.finger_type = "with_sleeve";
     }
@@ -1027,6 +1046,58 @@ Json BuildOcrTaskJson(const SdkOcrTaskSnapshot& task) {
                 {"exportType", task.export_type},
                 {"message", task.message},
                 {"error", task.error}};
+}
+
+void RewriteOnlineAiArtifactUrls(Json* value, const std::string& path,
+                                     const std::map<std::string, SdkCaptureAsset>& assets) {
+    if (value->is_object()) {
+        Json::iterator access = value->find("accessUrl");
+        if (access != value->end()) {
+            const std::map<std::string, SdkCaptureAsset>::const_iterator asset = assets.find(path);
+            if (asset != assets.end()) {
+                (*value)["accessUrl"] = asset->second.url;
+                (*value)["downloadUrl"] = asset->second.download_url;
+            } else {
+                // Never publish an unmatched cloud URL as a fallback around the
+                // local connection-owned asset index.
+                value->erase("accessUrl");
+                value->erase("downloadUrl");
+            }
+            value->erase("accessUrlExpireAt");
+        }
+        for (Json::iterator it = value->begin(); it != value->end(); ++it) {
+            RewriteOnlineAiArtifactUrls(&it.value(), path.empty() ? it.key() : path + "." + it.key(), assets);
+        }
+    } else if (value->is_array()) {
+        for (std::size_t index = 0; index < value->size(); ++index) {
+            RewriteOnlineAiArtifactUrls(&(*value)[index], path + "." + std::to_string(index), assets);
+        }
+    }
+}
+
+Json BuildOnlineAiTaskJson(const SdkOnlineAiTaskSnapshot& task) {
+    Json payload;
+    if (!TryParseJson(task.result_json, &payload) || !payload.is_object()) payload = Json::object();
+    Json assets = Json::array();
+    for (std::vector<SdkCaptureAsset>::const_iterator it = task.assets.begin(); it != task.assets.end(); ++it) {
+        assets.push_back(BuildAssetJson(*it));
+    }
+    return Json{{"task_id", task.task_id}, {"client_request_id", task.client_request_id},
+                {"capability", task.capability}, {"status", task.status}, {"phase", task.phase},
+                {"progress", task.progress}, {"cloud_status", task.cloud_status},
+                {"cloud_request_id", task.cloud_request_id}, {"result_schema_version", task.result_schema_version},
+                {"result", payload}, {"point_cost", task.point_cost}, {"point_status", task.point_status},
+                {"output_path", task.output_path}, {"assets", assets}, {"cancel_requested", task.cancel_requested},
+                {"message", task.message}, {"error", task.code == ToCode(SdkStatusCode::Ok) ? "" : task.message}};
+}
+
+SdkOnlineAiCredentials OnlineAiCredentials(const AuthorizationService::SessionResult& session,
+                                         const std::string& base_url) {
+    SdkOnlineAiCredentials credentials;
+    credentials.api_key = session.token;
+    credentials.base_url = base_url;
+    credentials.region = session.auth_context.region;
+    return credentials;
 }
 
 Json BuildOcrTextBlockJson(const SdkOcrTextBlock& block) {
@@ -1979,6 +2050,7 @@ CommandApplicationService::CommandApplicationService(const SdkConfig& config,
     methods_.push_back(MakeMethod("auth.refresh_session", true, "Refresh the current bound session"));
     methods_.push_back(MakeMethod("auth.activate_offline", true, "Unlock one offline api key on this machine"));
     methods_.push_back(MakeMethod("auth.destroy_session", true, "Destroy the current bound session"));
+    methods_.push_back(MakeMethod("device.switchTrueColorMode", true, "Switch device hardware true color mode"));
     methods_.push_back(MakeMethod("device.list", true, "List devices visible to the current session"));
     methods_.push_back(MakeMethod("device.get", true, "Get one device visible to the current session"));
     methods_.push_back(MakeMethod("device.open", true, "Open a device"));
@@ -2006,6 +2078,10 @@ CommandApplicationService::CommandApplicationService(const SdkConfig& config,
     methods_.push_back(MakeMethod("ocr.get", true, "Get one OCR task snapshot"));
     methods_.push_back(MakeMethod("ocr.cancel", true, "Cancel one OCR task"));
     methods_.push_back(MakeMethod("ocr.extract_text", true, "Extract OCR text blocks from one image"));
+    methods_.push_back(MakeMethod("ocr.online_capabilities", true, "List authorized online OCR capabilities"));
+    methods_.push_back(MakeMethod("ocr.online_recognize", true, "Submit online OCR using Open AI points"));
+    methods_.push_back(MakeMethod("ocr.online_get", true, "Get an online OCR task and results"));
+    methods_.push_back(MakeMethod("ocr.online_cancel", true, "Cancel local online OCR waiting, not the cloud request"));
     methods_.push_back(MakeMethod("recognition.barcode_detect", true, "Detect barcode or QR code from one image"));
     methods_.push_back(MakeMethod("file.convert", true, "Submit one file conversion request"));
     methods_.push_back(MakeMethod("sane.status", true, "Get Linux-only SANE runtime status"));
@@ -2146,6 +2222,9 @@ Json CommandApplicationService::HandleRequest(const std::string& connection_id, 
     if (request.method == "auth.destroy_session") {
         return HandleAuthDestroySession(connection_id, request);
     }
+    if (request.method == "device.switchTrueColorMode") {
+        return HandleDeviceSwitchTrueColorMode(connection_id, request);
+    }
     if (request.method == "device.list") {
         return HandleDeviceList(connection_id, request);
     }
@@ -2223,6 +2302,10 @@ Json CommandApplicationService::HandleRequest(const std::string& connection_id, 
     }
     if (request.method == "ocr.cancel") {
         return HandleOcrCancel(connection_id, request);
+    }
+    if (request.method == "ocr.online_capabilities" || request.method == "ocr.online_recognize" ||
+        request.method == "ocr.online_get" || request.method == "ocr.online_cancel") {
+        return HandleOnlineOcr(connection_id, request);
     }
     if (request.method == "ocr.extract_text") {
         return HandleOcrExtractText(connection_id, request);
@@ -2331,6 +2414,7 @@ Json CommandApplicationService::HandleRequest(const std::string& connection_id, 
 }
 
 void CommandApplicationService::OnConnectionClosed(const std::string& connection_id) {
+    CancelOnlineOcrTasks(connection_id);
     ForgetCommandConnection(connection_id);
     if (ForgetSaneWatchConnection(connection_id)) {
         SdkSaneWatchRequest sane_watch_request;
@@ -2385,6 +2469,7 @@ void CommandApplicationService::OnConnectionClosed(const std::string& connection
 }
 
 void CommandApplicationService::ShutdownActiveSessions() {
+    CancelOnlineOcrTasks(std::string());
     // sdk_open 进程退出前的主动清理入口：先停所有预览流，再关闭所有已打开设备。
     // 这样设备不会等到底层 DeviceManager::release 兜底关闭。
     const std::vector<VideoSessionService::StreamBinding> streams = video_session_service_.ClearAll();
@@ -2601,8 +2686,21 @@ CommandApplicationService::BuildHardGrabPayload(const std::string& connection_id
     if (capture_context.has_pipeline) {
         // 硬拍自动拍照与手动 capture.take 共用同一增强 workflow，避免按键触发时只输出基础处理结果。
         start_request.pipeline = capture_context.pipeline;
-        start_request.online_api_key = capture_context.online_api_key;
-        start_request.online_base_url = capture_context.online_base_url;
+        // Profiles survive a session rebind; cloud credentials must not.
+        start_request.online_api_key = session_result.token;
+        start_request.online_region = session_result.auth_context.region;
+        start_request.online_base_url = runtime_config_ ? runtime_config_->OnlineImageEnhanceBaseUrl() : "";
+    }
+    if (PipelineHasOnlineAi(start_request.pipeline) &&
+        (!providers_.online_ai_provider || !HasOnlineImageEnhanceApiKey(session_result))) {
+        payload_result.code = providers_.online_ai_provider ? ToCode(SdkStatusCode::CapabilityNotAllowed)
+                                                           : ToCode(SdkStatusCode::ProviderNotReady);
+        payload_result.message = "hardgrab online enhancement requires the Open AI provider and an online API Key";
+        payload["accepted"] = false;
+        payload["code"] = payload_result.code;
+        payload["message"] = payload_result.message;
+        payload["error"] = payload_result.message;
+        return payload_result;
     }
     // raw_capture 只在 C++ 内部传递，最终文件由 capture task 写入自己的输出目录。
     start_request.raw_capture = event.capture;
@@ -2828,8 +2926,21 @@ void CommandApplicationService::DispatchSaneScanTaskEvent(const SdkSaneScanTaskE
                                                     "enhance-step-" + std::to_string(static_cast<long long>(step_index + 1)));
             step_request.online_api_key = online_api_key;
             step_request.online_base_url = online_base_url;
+            {
+                std::lock_guard<std::mutex> lock(sane_tasks_mu_);
+                std::string& prefix = sane_online_request_prefixes_by_task_[task.task_id];
+                if (prefix.empty()) prefix = NewOnlineAiClientRequestId();
+                step_request.online_request_prefix = prefix;
+                step_request.online_region = sane_online_regions_by_task_[task.task_id];
+            }
             EnsureDirectoryRecursive(step_request.output_dir);
-            const SdkImageEnhanceStepResult step_result = providers_.image_enhance_provider->RunStep(step_request);
+            const SdkImageEnhanceStepResult step_result = providers_.online_ai_provider && IsOnlineAiImageCapability(step.type)
+                ? ExecuteOnlineAiImageStep(providers_, step_request, step_index, [this, &task]() {
+                      std::lock_guard<std::mutex> lock(sane_tasks_mu_);
+                      const std::map<std::string, SdkSaneScanTask>::const_iterator current = sane_tasks_.find(task.task_id);
+                      return current != sane_tasks_.end() && current->second.cancel_requested;
+                  })
+                : providers_.image_enhance_provider->RunStep(step_request);
             if (!IsOkStatusCode(step_result.code)) {
                 if (step.on_error == "skip") {
                     continue;
@@ -3350,7 +3461,8 @@ CommandApplicationService::AssetAccessResult CommandApplicationService::ResolveA
             IsOkStatusCode(authorization_service_.RequireCapability(session_result.connection_id, "image.enhance").code) ||
             IsOkStatusCode(authorization_service_.RequireCapability(session_result.connection_id, "file.convert").code) ||
             IsOkStatusCode(authorization_service_.RequireCapability(session_result.connection_id, "ocr.recognize").code) ||
-            IsOkStatusCode(authorization_service_.RequireCapability(session_result.connection_id, "sane.scan").code);
+            IsOkStatusCode(authorization_service_.RequireCapability(session_result.connection_id, "sane.scan").code) ||
+            (providers_.online_ai_provider && session_result.auth_context.license_mode == "online_api_key");
         if (!can_read_image_asset) {
             result.code = ToCode(SdkStatusCode::CapabilityNotAllowed);
             result.message = "capability not allowed";
@@ -3402,7 +3514,8 @@ CommandApplicationService::ImageUploadResult CommandApplicationService::UploadIm
         IsOkStatusCode(authorization_service_.RequireCapability(session_result.connection_id, "image.enhance").code);
     const bool can_upload_for_file =
         IsOkStatusCode(authorization_service_.RequireCapability(session_result.connection_id, "file.convert").code);
-    if (!can_upload_for_image && !can_upload_for_enhance && !can_upload_for_file) {
+    if (!can_upload_for_image && !can_upload_for_enhance && !can_upload_for_file &&
+        !(providers_.online_ai_provider && session_result.auth_context.license_mode == "online_api_key")) {
         result.code = ToCode(SdkStatusCode::CapabilityNotAllowed);
         result.message = "capability not allowed";
         return result;
@@ -3591,10 +3704,12 @@ Json CommandApplicationService::HandleSystemCapabilities(const Request& request)
 
 Json CommandApplicationService::HandleAuthCreateSession(const std::string& connection_id, const Request& request) {
     const std::string token = GetOptionalStringField(request.params, "token");
+    const AuthorizationService::SessionResult previous_session = authorization_service_.RequireSession(connection_id);
     const AuthorizationService::SessionResult session_result = authorization_service_.CreateSession(connection_id, token);
     if (!IsOkStatusCode(session_result.code)) {
         return BuildWsResponse(request.request_id, session_result.code, session_result.message);
     }
+    if (previous_session.token != token) CancelOnlineOcrTasks(connection_id);
     return BuildWsResponse(request.request_id, SdkStatusCode::Ok, "ok", BuildSessionJson(session_result));
 }
 
@@ -3648,6 +3763,7 @@ Json CommandApplicationService::HandleAuthActivateOffline(const std::string& con
 }
 
 Json CommandApplicationService::HandleAuthDestroySession(const std::string& connection_id, const Request& request) {
+    CancelOnlineOcrTasks(connection_id);
     const std::vector<VideoSessionService::StreamBinding> removed = video_session_service_.ClearConnection(connection_id);
     for (std::vector<VideoSessionService::StreamBinding>::const_iterator it = removed.begin();
          it != removed.end();
@@ -3686,6 +3802,30 @@ Json CommandApplicationService::HandleDeviceList(const std::string& connection_i
     }
 
     return BuildWsResponse(request.request_id, SdkStatusCode::Ok, "ok", Json{{"devices", devices}, {"count", devices.size()}});
+}
+
+Json CommandApplicationService::HandleDeviceSwitchTrueColorMode(const std::string& connection_id, const Request& request) {
+    const AuthorizationService::SessionResult session_result = RequireCapability(connection_id, request.method);
+    if (!IsOkStatusCode(session_result.code)) {
+        return BuildWsResponse(request.request_id, session_result.code, session_result.message);
+    }
+    SdkTrueColorModeRequest mode_request;
+    mode_request.device_id = GetOptionalStringField(request.params, "device_id");
+    if (mode_request.device_id.empty()) {
+        return BuildWsResponse(request.request_id, SdkStatusCode::InvalidParams, "device_id required");
+    }
+    const Json::const_iterator enabled = request.params.find("enabled");
+    if (enabled == request.params.end() || !enabled->is_boolean()) {
+        return BuildWsResponse(request.request_id, SdkStatusCode::InvalidParams, "enabled must be a boolean");
+    }
+    mode_request.enabled = enabled->get<bool>();
+    const SdkTrueColorModeResult result = device_facade_.SwitchTrueColorMode(session_result.auth_context, mode_request);
+    if (!IsOkStatusCode(result.code)) {
+        return BuildWsResponse(request.request_id, result.code, result.message);
+    }
+    return BuildWsResponse(request.request_id, SdkStatusCode::Ok, "ok",
+                           Json{{"device_id", mode_request.device_id},
+                                {"enabled", result.enabled}, {"applied", result.applied}});
 }
 
 Json CommandApplicationService::HandleDeviceGet(const std::string& connection_id, const Request& request) {
@@ -3841,7 +3981,16 @@ Json CommandApplicationService::HandleCaptureTake(const std::string& connection_
             return BuildWsResponse(request.request_id, output_profile_code, profile_error);
         }
         start_request.pipeline = ParseImageEnhancePipeline(pipeline_json);
+        if (PipelineHasOnlineAi(start_request.pipeline)) {
+            if (!providers_.online_ai_provider) {
+                return BuildWsResponse(request.request_id, SdkStatusCode::ProviderNotReady, "Open AI provider is not available");
+            }
+            if (!HasOnlineImageEnhanceApiKey(session_result)) {
+                return BuildWsResponse(request.request_id, SdkStatusCode::CapabilityNotAllowed, "online enhancement requires an online API Key");
+            }
+        }
         start_request.online_api_key = session_result.token;
+        start_request.online_region = session_result.auth_context.region;
         start_request.online_base_url = runtime_config_ ? runtime_config_->OnlineImageEnhanceBaseUrl() : "";
     } catch (const std::exception& e) {
         SDK_OPEN_LOG_ERROR("[command_application] capture.take parse failed connection={} request_id={} err={}",
@@ -4708,7 +4857,46 @@ Json CommandApplicationService::HandleImageEnhanceCapabilities(const std::string
         if (!IsOkStatusCode(result.code)) {
             return BuildWsResponse(request.request_id, result.code, result.message);
         }
-        ApplyOnlineImageEnhanceAvailability(&result, HasOnlineImageEnhanceApiKey(session_result));
+        ApplyOnlineImageEnhanceAvailability(&result, false);
+        std::set<std::string> allowed;
+        std::string unavailable_reason = "an online API Key and Open AI provider are required";
+        if (providers_.online_ai_provider && HasOnlineImageEnhanceApiKey(session_result)) {
+            const SdkOnlineAiCapabilitiesResult online = providers_.online_ai_provider->ListCapabilities(
+                OnlineAiCredentials(session_result, runtime_config_ ? runtime_config_->OnlineImageEnhanceBaseUrl() : ""));
+            Json entries;
+            Json versions;
+            if (IsOkStatusCode(online.code) && TryParseJson(online.capabilities_json, &entries) && entries.is_array() &&
+                TryParseJson(online.result_schema_versions_json, &versions) && versions.is_array() &&
+                std::find(versions.begin(), versions.end(), Json("1.0")) != versions.end()) {
+                for (Json::const_iterator it = entries.begin(); it != entries.end(); ++it) {
+                    if (it->is_object()) allowed.insert(it->value("capability", std::string()));
+                }
+                unavailable_reason = "capability is not enabled for this App/API Key";
+            } else unavailable_reason = "Open AI capability discovery or result schema 1.0 is unavailable";
+        }
+        for (std::size_t i = 0; i < sizeof(kSdkOnlineAiCapabilities) / sizeof(kSdkOnlineAiCapabilities[0]); ++i) {
+            const SdkOnlineAiCapabilityInfo& info = kSdkOnlineAiCapabilities[i];
+            if (!info.image) continue;
+            std::vector<SdkImageEnhanceCapability>::iterator entry = result.capabilities.begin();
+            for (; entry != result.capabilities.end(); ++entry) if (entry->type == info.capability) break;
+            if (entry == result.capabilities.end()) {
+                SdkImageEnhanceCapability capability;
+                capability.type = info.capability;
+                capability.title = info.title;
+                capability.title_zh_cn = info.title_zh_cn;
+                capability.category = "online";
+                capability.runtime = "online";
+                capability.requires_capability = "image.enhance";
+                capability.source_types.push_back("image");
+                capability.source_types.push_back("images");
+                result.capabilities.push_back(capability);
+                entry = result.capabilities.end() - 1;
+            }
+            entry->available = allowed.find(info.capability) != allowed.end();
+            entry->quota_unit = "points";
+            entry->unavailable_reason = entry->available ? "" : unavailable_reason;
+            entry->unavailable_reason_zh_cn = entry->available ? "" : "当前 App/API Key 未开通该能力或在线服务不可用";
+        }
         providers.push_back(BuildImageEnhanceCapabilityProviderJson(result));
     }
     return BuildWsResponse(request.request_id,
@@ -4728,9 +4916,11 @@ Json CommandApplicationService::HandleImageEnhance(const std::string& connection
     enhance_request.connection_id = connection_id;
     enhance_request.output_dir = GetOptionalStringField(request.params, "output_dir");
     enhance_request.online_api_key = session_result.token;
+    enhance_request.online_region = session_result.auth_context.region;
     enhance_request.online_session_token = session_result.session_token;
     enhance_request.online_base_url = runtime_config_ ? runtime_config_->OnlineImageEnhanceBaseUrl() : "";
     enhance_request.authz_base_url = runtime_config_ ? runtime_config_->AuthzBaseUrl() : "";
+    enhance_request.confirm_online_enhance_quota = false;
     Json source_json = GetOptionalObjectField(request.params, "source");
     if (source_json.empty()) {
         source_json = request.params;
@@ -4760,7 +4950,15 @@ Json CommandApplicationService::HandleImageEnhance(const std::string& connection
     }
 
     enhance_request.pipeline = ParseImageEnhancePipeline(GetOptionalObjectField(request.params, "pipeline"));
-    const SdkAccountType required_tier = RequiredTierForEnhancePipeline(enhance_request.pipeline);
+    if (PipelineHasOnlineAi(enhance_request.pipeline)) {
+        if (!providers_.online_ai_provider) {
+            return BuildWsResponse(request.request_id, SdkStatusCode::ProviderNotReady, "Open AI provider is not available");
+        }
+        if (!HasOnlineImageEnhanceApiKey(session_result)) {
+            return BuildWsResponse(request.request_id, SdkStatusCode::CapabilityNotAllowed, "online enhancement requires an online API Key");
+        }
+    }
+    const SdkAccountType required_tier = RequiredOpenEnhanceTier(enhance_request.pipeline);
     const AuthorizationService::SessionResult entitlement_result =
         RequireFeatureEntitlement(connection_id, request.method, request.method, required_tier, request.request_id);
     if (!IsOkStatusCode(entitlement_result.code)) {
@@ -5176,6 +5374,162 @@ Json CommandApplicationService::HandleOcrExtractText(const std::string& connecti
                                 {"provider", ProviderNameOrEmpty(provider_names_, "ocr")}});
 }
 
+void CommandApplicationService::FinalizeOnlineAiAssets(const std::string& connection_id,
+                                                      SdkOnlineAiTaskSnapshot* task) {
+    if (task == NULL || task->status != "completed") return;
+    std::lock_guard<std::mutex> owner_lock(online_ai_tasks_mu_);
+    const std::map<std::string, std::string>::const_iterator owner = online_ai_task_connections_.find(task->task_id);
+    if (owner == online_ai_task_connections_.end() || owner->second != connection_id) return;
+    if (task->assets.empty() && !task->output_path.empty()) {
+        SdkCaptureAsset asset;
+        asset.asset_id = "asset-online-result";
+        asset.kind = "online_ocr_result";
+        asset.path = task->output_path;
+        asset.content_type = "application/json";
+        asset.size = FileSize(asset.path);
+        task->assets.push_back(asset);
+    }
+    std::map<std::string, SdkCaptureAsset> local_artifacts;
+    for (std::vector<SdkCaptureAsset>::iterator it = task->assets.begin(); it != task->assets.end(); ++it) {
+        *it = AttachImageAssetUrls(task->task_id, *it);
+        RegisterImageAsset(connection_id, task->task_id, *it);
+        local_artifacts[it->kind] = *it;
+    }
+    Json payload;
+    if (TryParseJson(task->result_json, &payload) && payload.is_object()) {
+        RewriteOnlineAiArtifactUrls(&payload, "", local_artifacts);
+        task->result_json = payload.dump();
+    }
+}
+
+void CommandApplicationService::CancelOnlineOcrTasks(const std::string& connection_id) {
+    std::lock_guard<std::recursive_mutex> lifecycle_lock(storage_lifecycle_mu_);
+    std::vector<std::string> task_ids;
+    {
+        std::lock_guard<std::mutex> lock(online_ai_tasks_mu_);
+        for (std::map<std::string, std::string>::iterator it = online_ai_task_connections_.begin();
+             it != online_ai_task_connections_.end();) {
+            if (connection_id.empty() || it->second == connection_id) {
+                task_ids.push_back(it->first);
+                online_ai_task_connections_.erase(it++);
+            } else ++it;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> asset_lock(image_assets_mu_);
+        for (std::vector<std::string>::const_iterator it = task_ids.begin(); it != task_ids.end(); ++it) {
+            image_assets_by_task_.erase(*it);
+            image_asset_connection_by_task_.erase(*it);
+        }
+    }
+    if (!providers_.online_ai_provider) return;
+    for (std::vector<std::string>::const_iterator it = task_ids.begin(); it != task_ids.end(); ++it) {
+        providers_.online_ai_provider->Cancel(*it);
+    }
+    for (std::vector<std::string>::const_iterator it = task_ids.begin(); it != task_ids.end(); ++it) {
+        providers_.online_ai_provider->WaitForQuiescence(*it, -1);
+    }
+}
+
+Json CommandApplicationService::HandleOnlineOcr(const std::string& connection_id, const Request& request) {
+    const AuthorizationService::SessionResult session = authorization_service_.RequireSession(connection_id);
+    if (!IsOkStatusCode(session.code)) return BuildWsResponse(request.request_id, session.code, session.message);
+    if (session.auth_context.license_mode != "online_api_key" || session.token.empty()) {
+        return BuildWsResponse(request.request_id, SdkStatusCode::CapabilityNotAllowed,
+                               "online OCR requires an online API Key; local OCR remains available");
+    }
+    if (!providers_.online_ai_provider) {
+        return BuildWsResponse(request.request_id, SdkStatusCode::ProviderNotReady, "Open AI provider is not available");
+    }
+    try {
+        const SdkOnlineAiCredentials credentials = OnlineAiCredentials(
+            session, runtime_config_ ? runtime_config_->OnlineImageEnhanceBaseUrl() : "");
+        if (request.method == "ocr.online_capabilities") {
+            const SdkOnlineAiCapabilitiesResult catalog = providers_.online_ai_provider->ListCapabilities(credentials);
+            if (!IsOkStatusCode(catalog.code)) return BuildWsResponse(request.request_id, catalog.code, catalog.message);
+            Json entries;
+            Json versions;
+            if (!TryParseJson(catalog.capabilities_json, &entries) || !entries.is_array() ||
+                !TryParseJson(catalog.result_schema_versions_json, &versions) || !versions.is_array()) {
+                return BuildWsResponse(request.request_id, SdkStatusCode::ProviderCallFailed, "invalid Open AI capability catalog");
+            }
+            Json allowed = Json::array();
+            for (Json::const_iterator it = entries.begin(); it != entries.end(); ++it) {
+                if (it->is_object() && IsOnlineAiOcrCapability(it->value("capability", std::string()))) allowed.push_back(*it);
+            }
+            return BuildWsResponse(request.request_id, SdkStatusCode::Ok, "ok",
+                                   Json{{"capabilities", allowed}, {"result_schema_versions", versions}});
+        }
+        SdkOnlineAiTaskSnapshot task;
+        if (request.method == "ocr.online_recognize") {
+            SdkOnlineAiRequest online;
+            online.credentials = credentials;
+            online.capability = GetOptionalStringField(request.params, "capability");
+            if (online.capability.empty()) online.capability = "text_extract";
+            if (!IsOnlineAiOcrCapability(online.capability)) {
+                return BuildWsResponse(request.request_id, SdkStatusCode::InvalidParams, "unsupported online OCR capability");
+            }
+            const Json::const_iterator options = request.params.find("options");
+            if (options != request.params.end() && !options->is_object()) {
+                return BuildWsResponse(request.request_id, SdkStatusCode::InvalidParams, "options must be an object");
+            }
+            online.options_json = GetOptionalObjectField(request.params, "options").dump();
+            online.client_request_id = GetOptionalStringField(request.params, "client_request_id");
+            if (online.client_request_id.empty()) online.client_request_id = NewOnlineAiClientRequestId();
+            if (online.client_request_id.size() > 128) {
+                return BuildWsResponse(request.request_id, SdkStatusCode::InvalidParams, "client_request_id exceeds 128 characters");
+            }
+            online.input_path = GetOptionalStringField(request.params, "input_path");
+            const std::string upload = GetOptionalStringField(request.params, "input_upload_id");
+            if (!upload.empty()) {
+                Json error;
+                if (!ResolveImageInputPath(connection_id, upload, request.request_id, "ocr.online_recognize", &online.input_path, &error)) return error;
+            }
+            if (!FileExists(online.input_path)) {
+                return BuildWsResponse(request.request_id, SdkStatusCode::InvalidParams, "input image file not found");
+            }
+            online.output_dir = GetSdkOpenTaskAssetDir("online-ocr", NextImageTaskId(), "assets");
+            task = providers_.online_ai_provider->Submit(online);
+            if (!IsOkStatusCode(task.code) || task.task_id.empty()) {
+                return BuildWsResponse(request.request_id, IsOkStatusCode(task.code) ? ToCode(SdkStatusCode::ProviderCallFailed) : task.code,
+                                       task.message.empty() ? "online OCR submission failed" : task.message);
+            }
+            {
+                std::lock_guard<std::mutex> lock(online_ai_tasks_mu_);
+                const std::map<std::string, std::string>::const_iterator owner = online_ai_task_connections_.find(task.task_id);
+                if (owner != online_ai_task_connections_.end() && owner->second != connection_id) {
+                    return BuildWsResponse(request.request_id, SdkStatusCode::CapabilityNotAllowed, "task belongs to another connection");
+                }
+                online_ai_task_connections_[task.task_id] = connection_id;
+            }
+        } else {
+            const std::string task_id = GetOptionalStringField(request.params, "task_id");
+            if (task_id.empty()) return BuildWsResponse(request.request_id, SdkStatusCode::InvalidParams, "task_id required");
+            {
+                std::lock_guard<std::mutex> lock(online_ai_tasks_mu_);
+                const std::map<std::string, std::string>::const_iterator owner = online_ai_task_connections_.find(task_id);
+                if (owner == online_ai_task_connections_.end() || owner->second != connection_id) {
+                    return BuildWsResponse(request.request_id, SdkStatusCode::CapabilityNotAllowed, "online OCR task is not owned by this connection");
+                }
+            }
+            task = request.method == "ocr.online_cancel" ? providers_.online_ai_provider->Cancel(task_id)
+                                                        : providers_.online_ai_provider->Get(task_id);
+            if (!IsOkStatusCode(task.code)) return BuildWsResponse(request.request_id, task.code, task.message, Json{{"task", BuildOnlineAiTaskJson(task)}});
+        }
+        FinalizeOnlineAiAssets(connection_id, &task);
+        Json data{{"task_id", task.task_id}, {"task", BuildOnlineAiTaskJson(task)}};
+        if (request.method == "ocr.online_recognize") data["accepted"] = true;
+        if (request.method == "ocr.online_cancel") {
+            data["cancelled"] = task.cancel_requested || task.status == "cancelled";
+            data["cancellation_scope"] = "local";
+            data["warning"] = "A submitted cloud request may still finish and consume points.";
+        }
+        return BuildWsResponse(request.request_id, SdkStatusCode::Ok, "ok", data);
+    } catch (...) {
+        return BuildWsResponse(request.request_id, SdkStatusCode::ProviderCallFailed, "online OCR provider failed");
+    }
+}
+
 Json CommandApplicationService::HandleBarcodeDetect(const std::string& connection_id, const Request& request) {
     const AuthorizationService::SessionResult session_result = RequireCapability(connection_id, request.method);
     if (!IsOkStatusCode(session_result.code)) {
@@ -5493,6 +5847,14 @@ Json CommandApplicationService::HandleSaneScan(const std::string& connection_id,
     scan_request.export_type = NormalizeExportType(GetOptionalStringField(request.params, "export_type"));
     const Json pipeline_json = GetOptionalObjectField(request.params, "pipeline");
     const SdkImageEnhancePipeline scan_pipeline = ParseImageEnhancePipeline(pipeline_json);
+    if (PipelineHasOnlineAi(scan_pipeline)) {
+        if (!providers_.online_ai_provider) {
+            return BuildWsResponse(request.request_id, SdkStatusCode::ProviderNotReady, "Open AI provider is not available");
+        }
+        if (!HasOnlineImageEnhanceApiKey(session_result)) {
+            return BuildWsResponse(request.request_id, SdkStatusCode::CapabilityNotAllowed, "online enhancement requires an online API Key");
+        }
+    }
     const Json output = GetOptionalObjectField(request.params, "output");
     if (!output.empty()) {
         const std::string output_type = GetOptionalStringField(output, "type");
@@ -5559,6 +5921,7 @@ Json CommandApplicationService::HandleSaneScan(const std::string& connection_id,
         if (!scan_pipeline.steps.empty()) {
             sane_pipelines_by_task_[result.task_id] = scan_pipeline;
             sane_online_api_keys_by_task_[result.task_id] = session_result.token;
+            sane_online_regions_by_task_[result.task_id] = session_result.auth_context.region;
             sane_online_base_urls_by_task_[result.task_id] = runtime_config_ ? runtime_config_->OnlineImageEnhanceBaseUrl() : "";
         }
     }
@@ -6086,6 +6449,7 @@ Json CommandApplicationService::HandleStorageCleanupTemp(const std::string& conn
     SdkStorageActiveTasks active;
     active.capture = capture_task_service_.ActiveTaskCount();
     active.image_enhance = image_enhance_task_service_.ActiveTaskCount();
+    active.ocr = providers_.online_ai_provider ? providers_.online_ai_provider->ActiveTaskCount() : 0;
     {
         std::lock_guard<std::mutex> lock(sane_tasks_mu_);
         for (std::map<std::string, SdkSaneScanTask>::const_iterator it = sane_tasks_.begin(); it != sane_tasks_.end(); ++it) {
@@ -6136,6 +6500,11 @@ Json CommandApplicationService::HandleStorageCleanupTemp(const std::string& conn
     cleared += capture_task_service_.ClearFinishedTasks();
     cleared += image_enhance_task_service_.ClearFinishedTasks();
     {
+        std::lock_guard<std::mutex> lock(online_ai_tasks_mu_);
+        cleared += online_ai_task_connections_.size();
+        online_ai_task_connections_.clear();
+    }
+    {
         std::lock_guard<std::mutex> lock(image_assets_mu_);
         // 资产索引是任务附属状态，只清空引用，不重复增加 cleared_task_count。
         image_assets_by_task_.clear();
@@ -6148,6 +6517,8 @@ Json CommandApplicationService::HandleStorageCleanupTemp(const std::string& conn
         sane_pipelines_by_task_.clear();
         sane_online_api_keys_by_task_.clear();
         sane_online_base_urls_by_task_.clear();
+        sane_online_request_prefixes_by_task_.clear();
+        sane_online_regions_by_task_.clear();
     }
     {
         std::lock_guard<std::mutex> lock(twain_tasks_mu_);
@@ -6666,7 +7037,8 @@ Json CommandApplicationService::BuildDeviceJson(const SdkDeviceDescriptor& devic
         {"status", device.status},
         {"authorized", device.authorized},
         {"supports_video", device.supports_video},
-        {"features", Json{{"image_transfer_protocol", device.image_transfer_protocol}}},
+        {"features", Json{{"image_transfer_protocol", device.image_transfer_protocol},
+                          {"true_color_mode", device.true_color_mode}}},
         {"resolutions", resolutions},
     };
     if (include_capture_output) {

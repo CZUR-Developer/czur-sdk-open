@@ -90,6 +90,16 @@ export const router = createRouter({
       },
     },
     {
+      path: '/online-ai',
+      name: 'online-ai',
+      component: () => import('../pages/OnlineAiPage.vue'),
+      meta: {
+        navKey: 'online-ai',
+        titleKey: 'pages.onlineAi.title',
+        subtitleKey: 'pages.onlineAi.subtitle',
+      },
+    },
+    {
       path: '/file-conversion',
       name: 'file-conversion',
       component: FileConversionPage,

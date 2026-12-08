@@ -183,6 +183,7 @@
 - `device.get`
 - `device.open`
 - `device.close`
+- `device.switchTrueColorMode`
 - `capture.take`
 - `video.start`
 - `video.stop`

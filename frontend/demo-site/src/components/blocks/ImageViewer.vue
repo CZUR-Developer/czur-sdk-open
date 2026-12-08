@@ -12,6 +12,9 @@
         </div>
 
         <div class="flex items-center gap-1.5">
+          <label v-if="imageViewerState.ocr" class="mr-2 flex items-center gap-2 text-xs">
+            <input v-model="showBoxes" type="checkbox" />{{ t('pages.ocrRecognition.showBoxes') }}
+          </label>
           <button type="button" class="viewer-button" :title="t('actions.zoomOut')" :aria-label="t('actions.zoomOut')" @click="zoomBy(1 / zoomStep)">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" class="size-5">
               <path d="M5 10h10" />
@@ -49,6 +52,7 @@
         </div>
       </header>
 
+      <div class="flex min-h-0 flex-1">
       <div
         ref="stageRef"
         class="relative min-h-0 flex-1 cursor-grab overflow-hidden active:cursor-grabbing"
@@ -58,7 +62,19 @@
         @pointerup="handlePointerUp"
         @pointercancel="handlePointerUp"
       >
+        <div
+          v-if="imageViewerState.ocr"
+          class="absolute left-1/2 top-1/2 select-none"
+          :style="{ ...imageStyle, width: `min(95%, ${82 * imageViewerState.ocr.width / imageViewerState.ocr.height}vh)` }"
+        >
+          <OcrCoordinateImage
+            :src="imageViewerState.src" :width="imageViewerState.ocr.width" :height="imageViewerState.ocr.height"
+            :blocks="imageViewerState.ocr.blocks" :selected-index="imageViewerState.ocr.selectedIndex"
+            :show-boxes="showBoxes" :label="imageViewerState.alt" @select="selectBlock"
+          />
+        </div>
         <img
+          v-else
           :src="imageViewerState.src"
           :alt="imageViewerState.alt"
           class="absolute left-1/2 top-1/2 max-h-[82vh] max-w-[92vw] select-none object-contain"
@@ -66,21 +82,32 @@
           :style="imageStyle"
         />
       </div>
+      <aside v-if="imageViewerState.ocr?.blocks.length" class="hidden w-80 shrink-0 space-y-2 overflow-auto border-l border-white/10 bg-slate-950/75 p-3 md:block">
+        <button v-for="(block, index) in imageViewerState.ocr.blocks" :key="index" type="button"
+          :data-viewer-block="index" class="block w-full rounded-lg border p-3 text-left text-sm"
+          :class="imageViewerState.ocr.selectedIndex === index ? 'border-amber-300 bg-amber-300/15' : 'border-white/10 hover:border-cyan-300'"
+          @click="selectBlock(index)">
+          <span class="mr-2 font-mono text-xs text-slate-400">{{ index + 1 }}</span>{{ block.text }}
+        </button>
+      </aside>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { closeImageViewer, imageViewerState } from '../../services/image-viewer';
+import OcrCoordinateImage from './OcrCoordinateImage.vue';
 
 const { t } = useI18n();
 
 const minScale = 0.25;
 const maxScale = 6;
 const zoomStep = 1.2;
+const showBoxes = ref(true);
 const transform = reactive({
   scale: 1,
   rotation: 0,
@@ -126,6 +153,15 @@ function resetTransform(): void {
   transform.rotation = 0;
   transform.offsetX = 0;
   transform.offsetY = 0;
+  showBoxes.value = true;
+}
+
+function selectBlock(index: number): void {
+  const ocr = imageViewerState.ocr;
+  if (!ocr) return;
+  ocr.selectedIndex = index;
+  ocr.onSelect?.(index);
+  void nextTick(() => document.querySelector(`[data-viewer-block="${index}"]`)?.scrollIntoView({ block: 'nearest' }));
 }
 
 function zoomBy(factor: number): void {

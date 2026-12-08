@@ -4,6 +4,21 @@
 
 All notable changes to the CZUR Open SDK are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Added the `features.true_color_mode` capability field to device descriptors.
+- Added `device.switchTrueColorMode` to enable or disable true-color mode.
+- Added true-color controls to the Web Demo.
+- Expanded online capabilities to include text extraction, handwriting, question and formula recognition, image translation, ID and receipt recognition, and image processing. Added the `ocr.online_*` commands.
+- Added a dedicated Online AI section to the Web Demo with 23 capabilities across three tabs. Text extraction supports switching between local and online modes and previews recognition regions.
+- Added automatic text-line deskew for curved books. When smart paging is enabled, each page is deskewed after flattening and splitting by default. Set `curved_book.auto_deskew` to `false` to disable deskew.
+
+### Changed
+
+- Moved the four existing online image enhancement operations to the shared cloud module. They now use Open Platform AI points.
+
 ## [0.1.3] - 2026-11-26
 
 ### Added
