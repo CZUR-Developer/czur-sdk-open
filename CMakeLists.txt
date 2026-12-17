@@ -544,6 +544,33 @@ if(WIN32 AND SDK_OPEN_USE_PRIVATE_PROVIDER)
     target_link_libraries(sdk_open_app PRIVATE
         Advapi32
     )
+    if(BUILD_SDK_OPEN_TESTS)
+        add_library(sdk_open_hardgrab_test_provider SHARED test/private_windows_hardgrab_fixture.cpp)
+        add_executable(sdk_open_private_windows_hardgrab_test
+            test/private_windows_hardgrab_test.cpp
+            providers/private_windows/private_windows_provider_factory.cpp
+        )
+        # Both bridges load the DLL by name. Isolate the fixture from the runtime provider.
+        set_target_properties(sdk_open_hardgrab_test_provider PROPERTIES
+            RUNTIME_OUTPUT_NAME sdk_private_providers
+            PDB_NAME sdk_open_hardgrab_test_provider
+        )
+        set(_hardgrab_test_output "${CMAKE_CURRENT_BINARY_DIR}/hardgrab-test")
+        set_target_properties(sdk_open_hardgrab_test_provider sdk_open_private_windows_hardgrab_test PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${_hardgrab_test_output}"
+        )
+        foreach(_config IN LISTS CMAKE_CONFIGURATION_TYPES CMAKE_BUILD_TYPE)
+            string(TOUPPER "${_config}" _config_upper)
+            set_target_properties(sdk_open_hardgrab_test_provider sdk_open_private_windows_hardgrab_test PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY_${_config_upper} "${_hardgrab_test_output}/${_config}"
+            )
+        endforeach()
+        target_include_directories(sdk_open_private_windows_hardgrab_test PRIVATE providers/private_windows)
+        target_link_libraries(sdk_open_private_windows_hardgrab_test PRIVATE
+            sdk_open_core sdk_open_hardgrab_test_provider
+        )
+        add_test(NAME sdk_open.private_windows_hardgrab COMMAND sdk_open_private_windows_hardgrab_test)
+    endif()
 endif()
 
 function(czur_configure_sdk_open_twain_runtime target_name)
