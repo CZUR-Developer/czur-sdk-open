@@ -12,3 +12,11 @@ web/demo/*
 # Editor/OS
 .DS_Store
 .idea/
+
+# Build state and local credentials
+/build/
+platform/harmony/local.properties
+
+# Local test/package artifacts
+__pycache__/
+*.pyc

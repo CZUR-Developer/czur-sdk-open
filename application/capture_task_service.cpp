@@ -1123,6 +1123,8 @@ void CaptureTaskService::CompleteProcessingTask(const std::string& task_id,
         }
         task = it->second;
     }
+    SDK_OPEN_LOG_INFO("[capture_task] processing complete task_id={} status={} code={} assets={}",
+                      task_id, task.processing_status, task.code, task.assets.size());
     task_activity_cv_.notify_all();
     const bool cancelled = task.status == "cancelled";
     PublishEvent(request.connection_id, cancelled ? "capture.cancelled" : (succeeded ? "capture.completed" : "capture.failed"), task);

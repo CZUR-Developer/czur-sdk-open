@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "app_name", "value": "CZUR Open SDK" },
+    { "name": "module_desc", "value": "CZUR Open SDK HarmonyOS service" },
+    { "name": "service_desc", "value": "CZUR Open SDK background service" }
+  ]
+}

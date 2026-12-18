@@ -57,6 +57,10 @@
               </template>
             </PreviewStage>
 
+            <p v-if="deviceVideoState.errorMessage" role="alert" class="break-words text-sm font-medium text-rose-700">
+              {{ deviceVideoState.errorMessage }}
+            </p>
+
             <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_260px]">
               <div class="rounded-2xl border border-slate-200 bg-white/80 p-4 shadow-sm">
                 <div class="mb-3 flex items-center justify-between gap-3">
@@ -194,10 +198,6 @@
               Clear
             </button>
           </template>
-          <p v-if="fullPreviewLoading" class="mb-3 text-sm text-slate-500" role="status">
-            {{ t('pages.captureAcquisition.fullPreviewLoading') }}
-          </p>
-          <p v-if="fullPreviewError" class="mb-3 text-sm text-rose-600" role="alert">{{ fullPreviewError }}</p>
           <div v-if="capturePreviewCards.length > 0" class="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <article
               v-for="card in capturePreviewCards"
@@ -218,6 +218,12 @@
                 </div>
               </div>
               <div class="space-y-2 p-3">
+                <p v-if="captureViewer.loadingCardId === card.id" role="status" class="text-xs text-cyan-700">
+                  {{ t('pages.captureAcquisition.fullImageLoading') }}
+                </p>
+                <p v-if="captureViewer.errorCardId === card.id" role="alert" class="text-xs text-rose-600">
+                  {{ captureViewer.error }}
+                </p>
                 <div class="flex items-start justify-between gap-3">
                   <p class="min-w-0 truncate text-sm font-semibold text-slate-900">{{ card.filename }}</p>
                   <StatusPill :label="card.status" :tone="captureStatusTone(card.status)" />
@@ -523,9 +529,9 @@ import {
 } from '../services/device-video';
 import type { EnhancePipeline, EnhanceWorkflow } from '../services/image-enhance-workflows';
 import { closeImageViewer, imageViewerState, openImageViewer } from '../services/image-viewer';
-import { findFullSizeCaptureAsset } from '../utils/capture-preview.js';
 import { buildAssetApiUrl, type CommandEvent } from '../services/protocol';
 import { recordInternalRuntimeEvent, recordRuntimeEvent, runtimeRecordState } from '../services/runtime-records';
+import { isBrowserRenderableImage, selectCaptureViewerAsset } from '../utils/capture-preview.js';
 
 import type { TableColumn, TableRow, TimelineItem, Tone } from '../types/demo';
 
@@ -593,7 +599,7 @@ interface CaptureResult {
 interface CapturePreviewCard {
   id: string;
   resultId: string;
-  displayAssetId: string;
+  assetId: string;
   filename: string;
   status: string;
   resolution: string;
@@ -750,10 +756,9 @@ const captureSessionSummary = ref<CaptureSessionSummary>({
 });
 const activeCaptureTasks = new Set<string>();
 const thumbnailRequests = new Map<string, number>();
-const fullPreviewLoading = ref(false);
-const fullPreviewError = ref('');
-let fullPreviewRequest = 0;
-let fullPreviewObjectUrl = '';
+const captureViewer = reactive({ loadingCardId: '', errorCardId: '', error: '' });
+let captureViewerRequest: AbortController | null = null;
+let captureViewerObjectUrl = '';
 let commandEventUnsubscribe: (() => void) | null = null;
 const suppressAutoOpen = ref(false);
 const captureVideoCanvas = ref<HTMLCanvasElement | null>(null);
@@ -1023,7 +1028,7 @@ const capturePreviewCards = computed<CapturePreviewCard[]>(() =>
         {
           id: result.id,
           resultId: result.id,
-          displayAssetId: result.thumbnailAssetId,
+          assetId: result.thumbnailAssetId,
           filename: result.filename,
           status: result.status,
           resolution: result.resolution,
@@ -1038,7 +1043,7 @@ const capturePreviewCards = computed<CapturePreviewCard[]>(() =>
     return result.previews.map((preview, index) => ({
       id: preview.id,
       resultId: result.id,
-      displayAssetId: preview.assetId,
+      assetId: preview.assetId,
       filename: result.previews.length === 1 ? result.filename : `${result.filename} #${index + 1}`,
       status: result.status,
       resolution: result.resolution,
@@ -1066,9 +1071,19 @@ const eventItems = computed<TimelineItem[]>(() =>
 );
 
 watch(
+  () => [imageViewerState.open, imageViewerState.src] as const,
+  ([open, src]) => {
+    if (captureViewerObjectUrl && (!open || src !== captureViewerObjectUrl)) {
+      URL.revokeObjectURL(captureViewerObjectUrl);
+      captureViewerObjectUrl = '';
+    }
+  },
+);
+
+watch(
   () => [authSessionState.commandState, authSessionState.sessionToken] as const,
   ([state, sessionToken]) => {
-    resetFullPreview();
+    resetCaptureViewer();
     commandEventUnsubscribe?.();
     commandEventUnsubscribe = null;
     if (state === 'success' && sessionToken) {
@@ -1168,9 +1183,9 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  resetFullPreview();
   commandEventUnsubscribe?.();
   commandEventUnsubscribe = null;
+  resetCaptureViewer();
   revokeAllThumbnailObjectUrls();
   void closeSelectedDevice();
   resetDeviceVideo();
@@ -1761,7 +1776,7 @@ function updateCapturePreview(resultId: string, previewId: string, patch: Partia
 }
 
 function clearCaptureResults(): void {
-  resetFullPreview();
+  resetCaptureViewer();
   revokeAllThumbnailObjectUrls();
   captureResults.value = [];
   activeCaptureTasks.clear();
@@ -1773,55 +1788,80 @@ function clearCaptureResults(): void {
   });
 }
 
-function resetFullPreview(): void {
-  fullPreviewRequest += 1;
-  fullPreviewLoading.value = false;
-  fullPreviewError.value = '';
-  if (fullPreviewObjectUrl) {
-    if (imageViewerState.src === fullPreviewObjectUrl) closeImageViewer();
-    URL.revokeObjectURL(fullPreviewObjectUrl);
-    fullPreviewObjectUrl = '';
-  }
-}
-
 async function openCapturePreviewViewer(card: CapturePreviewCard): Promise<void> {
-  resetFullPreview();
-  const request = fullPreviewRequest;
-  const row = captureResults.value.find((item) => item.id === card.resultId);
-  const asset = findFullSizeCaptureAsset(row?.assets ?? [], card.thumbnailAssetKind, card.displayAssetId);
-  const sessionToken = authSessionState.sessionToken;
-  if (!asset || !sessionToken) {
-    fullPreviewError.value = t(asset ? 'pages.captureAcquisition.thumbnailAuthMissing' : 'pages.captureAcquisition.fullPreviewUnavailable');
+  resetCaptureViewer();
+  const result = captureResults.value.find((item) => item.id === card.resultId);
+  const asset = selectCaptureViewerAsset(result?.assets ?? [], card.assetId);
+  if (!asset) {
+    captureViewer.errorCardId = card.id;
+    captureViewer.error = t('pages.captureAcquisition.fullImageUnavailable');
     return;
   }
-  fullPreviewLoading.value = true;
+  const sessionToken = authSessionState.sessionToken;
+  if (!sessionToken) {
+    captureViewer.errorCardId = card.id;
+    captureViewer.error = t('pages.captureAcquisition.thumbnailAuthMissing');
+    return;
+  }
+
+  const request = new AbortController();
+  captureViewerRequest = request;
+  captureViewer.loadingCardId = card.id;
   try {
     const response = await fetch(resolveAssetUrl(assetAccessPath(asset)), {
       headers: { Authorization: `Bearer ${sessionToken}` },
+      signal: request.signal,
     });
-    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`.trim());
+    if (!response.ok) {
+      throw new Error(`${response.status} ${response.statusText}`.trim());
+    }
     const contentType = response.headers.get('content-type') || asset.contentType;
     if (!contentType.toLowerCase().startsWith('image/')) {
       throw new Error(`unexpected content-type: ${contentType || 'unknown'}`);
     }
     let blob = await response.blob();
-    if (!blob.type.toLowerCase().startsWith('image/') && contentType) {
+    if (!blob.type.toLowerCase().startsWith('image/')) {
       blob = blob.slice(0, blob.size, contentType);
     }
-    // Clear, unmount, auth changes, and a newer click invalidate old downloads.
-    if (request !== fullPreviewRequest || sessionToken !== authSessionState.sessionToken ||
-        !captureResults.value.some((item) => item.id === card.resultId)) return;
-    fullPreviewObjectUrl = URL.createObjectURL(blob);
+    if (captureViewerRequest !== request || sessionToken !== authSessionState.sessionToken ||
+        !captureResults.value.some((item) => item.id === card.resultId)) {
+      return;
+    }
+    captureViewerObjectUrl = URL.createObjectURL(blob);
     openImageViewer({
-      src: fullPreviewObjectUrl,
+      src: captureViewerObjectUrl,
       title: card.filename,
       subtitle: [asset.kind, card.resolution, card.status].filter(Boolean).join(' · '),
     });
   } catch (error) {
-    if (request !== fullPreviewRequest) return;
-    fullPreviewError.value = `${t('pages.captureAcquisition.fullPreviewLoadFailed')}: ${error instanceof Error ? error.message : String(error)}`;
+    if (captureViewerRequest !== request || sessionToken !== authSessionState.sessionToken ||
+        !captureResults.value.some((item) => item.id === card.resultId)) {
+      return;
+    }
+    captureViewer.errorCardId = card.id;
+    captureViewer.error = t('pages.captureAcquisition.fullImageLoadFailed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
   } finally {
-    if (request === fullPreviewRequest) fullPreviewLoading.value = false;
+    if (captureViewerRequest === request) {
+      captureViewerRequest = null;
+      captureViewer.loadingCardId = '';
+    }
+  }
+}
+
+function resetCaptureViewer(): void {
+  captureViewerRequest?.abort();
+  captureViewerRequest = null;
+  captureViewer.loadingCardId = '';
+  captureViewer.errorCardId = '';
+  captureViewer.error = '';
+  if (captureViewerObjectUrl) {
+    if (imageViewerState.src === captureViewerObjectUrl) {
+      closeImageViewer();
+    }
+    URL.revokeObjectURL(captureViewerObjectUrl);
+    captureViewerObjectUrl = '';
   }
 }
 
@@ -1948,14 +1988,6 @@ function resolveAssetUrl(path: string): string {
 
 function assetAccessPath(asset: CaptureAssetPayload): string {
   return asset.url || asset.downloadUrl;
-}
-
-function isBrowserRenderableImage(asset: CaptureAssetPayload): boolean {
-  const contentType = asset.contentType.toLowerCase();
-  if (!contentType) {
-    return asset.kind.includes('thumbnail') || asset.kind === 'original' || asset.kind.startsWith('page_processed') || asset.kind.startsWith('color_processed');
-  }
-  return ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif', 'image/bmp'].includes(contentType);
 }
 
 function revokeAllThumbnailObjectUrls(): void {
