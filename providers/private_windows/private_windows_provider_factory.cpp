@@ -217,6 +217,16 @@ SdkImageEnhancePage ImageEnhancePageFromJson(const Json& value) {
     return page;
 }
 
+SdkPoint2f CapturePointFromJson(const Json& rect, const char* key) {
+    SdkPoint2f point;
+    Json::const_iterator it = rect.find(key);
+    if (it != rect.end()) {
+        point.x = static_cast<float>(DoubleField(*it, "x"));
+        point.y = static_cast<float>(DoubleField(*it, "y"));
+    }
+    return point;
+}
+
 SdkCaptureResult CaptureResultFromJson(const Json& value) {
     SdkCaptureResult result;
     if (!value.is_object()) {
@@ -236,6 +246,20 @@ SdkCaptureResult CaptureResultFromJson(const Json& value) {
     Json::const_iterator size_it = value.find("size");
     if (size_it != value.end() && size_it->is_number_unsigned()) {
         result.size = size_it->get<uint64_t>();
+    }
+    Json::const_iterator rects_it = value.find("detected_rects");
+    if (rects_it != value.end() && rects_it->is_array()) {
+        for (const Json& rect_value : *rects_it) {
+            if (!rect_value.is_object()) {
+                continue;
+            }
+            SdkRect4P rect;
+            rect.left_top = CapturePointFromJson(rect_value, "left_top");
+            rect.right_top = CapturePointFromJson(rect_value, "right_top");
+            rect.right_down = CapturePointFromJson(rect_value, "right_down");
+            rect.left_down = CapturePointFromJson(rect_value, "left_down");
+            result.detected_rects.push_back(rect);
+        }
     }
     result.detected_rects_source_width = IntField(value, "detected_rects_source_width");
     result.detected_rects_source_height = IntField(value, "detected_rects_source_height");

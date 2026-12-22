@@ -4,6 +4,16 @@
 
 All notable changes to the CZUR Open SDK are documented in this file.
 
+## [0.1.5] - 2026-12-18
+
+### Added
+
+- Added Windows MSIX package support for the SDK Open service runtime, including architecture-specific packaging, installation and uninstallation wrappers, and signing integration.
+
+### Fixed
+
+- Fixed a Windows hard-grab preview issue where the recognition rectangle for a single page could be lost. Hard-grab preview rectangles are now preserved.
+
 ## [0.1.4] - 2026-12-08
 
 ### Added
